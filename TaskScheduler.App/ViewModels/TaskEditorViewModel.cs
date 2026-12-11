@@ -75,36 +75,23 @@ public partial class TaskEditorViewModel : ViewModelBase, IParameterReceiver
     [ObservableProperty] private bool _isSimpleType;
     [ObservableProperty] private bool _isOnStartupType;
 
-    partial void OnIsCronTypeChanged(bool value)
-    {
-        if (value)
-            SetTriggerTypeFlags(TriggerType.Cron);
-        else if (!IsSimpleType && !IsOnStartupType)
-            IsCronType = true;
-    }
-
-    partial void OnIsSimpleTypeChanged(bool value)
-    {
-        if (value)
-            SetTriggerTypeFlags(TriggerType.Simple);
-        else if (!IsCronType && !IsOnStartupType)
-            IsSimpleType = true;
-    }
-
-    partial void OnIsOnStartupTypeChanged(bool value)
-    {
-        if (value)
-            SetTriggerTypeFlags(TriggerType.OnStartup);
-        else if (!IsCronType && !IsSimpleType)
-            IsOnStartupType = true;
-    }
+    partial void OnIsCronTypeChanged(bool value) { if (value && !_updatingTriggerType) SetTriggerTypeFlags(TriggerType.Cron); }
+    partial void OnIsSimpleTypeChanged(bool value) { if (value && !_updatingTriggerType) SetTriggerTypeFlags(TriggerType.Simple); }
+    partial void OnIsOnStartupTypeChanged(bool value) { if (value && !_updatingTriggerType) SetTriggerTypeFlags(TriggerType.OnStartup); }
 
     private void SetTriggerTypeFlags(TriggerType type)
     {
-        IsCronType = type == TriggerType.Cron;
-        IsSimpleType = type == TriggerType.Simple;
-        IsOnStartupType = type == TriggerType.OnStartup;
-        SelectedTriggerType = type;
+        if (_updatingTriggerType) return;
+        _updatingTriggerType = true;
+        try
+        {
+            IsCronType = type == TriggerType.Cron;
+            IsSimpleType = type == TriggerType.Simple;
+            IsOnStartupType = type == TriggerType.OnStartup;
+            IsRandomType = type == TriggerType.Random;
+            SelectedTriggerType = type;
+        }
+        finally { _updatingTriggerType = false; }
     }
 
     partial void OnSelectedTriggerTypeChanged(TriggerType value)
@@ -122,6 +109,8 @@ public partial class TaskEditorViewModel : ViewModelBase, IParameterReceiver
     public void ResetToNew()
     {
         _editingTask = null;
+        LoadRandomSchedule(new RandomScheduleOptions());
+        HasSaveConflict = false;
         IsEditMode = false;
         TaskName = string.Empty;
         Group = "DEFAULT";
@@ -219,7 +208,7 @@ public partial class TaskEditorViewModel : ViewModelBase, IParameterReceiver
 
     public AvaloniaList<string> AvailableGroups { get; } = ["DEFAULT", "SYSTEM", "USER", "DAEMON"];
     public AvaloniaList<TaskPriority> AvailablePriorities { get; } = [TaskPriority.Low, TaskPriority.Normal, TaskPriority.High];
-    public AvaloniaList<TriggerType> AvailableTriggerTypes { get; } = [TriggerType.Simple, TriggerType.Cron, TriggerType.OnStartup];
+    public AvaloniaList<TriggerType> AvailableTriggerTypes { get; } = [TriggerType.Simple, TriggerType.Cron, TriggerType.OnStartup, TriggerType.Random];
 
     private readonly IInterpreterDetectionService _detectionService;
     private CancellationTokenSource? _detectCts;
@@ -613,6 +602,8 @@ public partial class TaskEditorViewModel : ViewModelBase, IParameterReceiver
         if (parameter is ScheduledTaskDetail task)
         {
             IsScriptContentMaximized = false;
+            HasSaveConflict = false;
+            ValidationMessage = null;
             _logger.LogInformation("OnParameterReceived: Name={Name}, Group={Group}, Desc={Desc}, Priority={Priority}, UseBoot={UseBoot}, Triggers={Triggers}",
                 task.Name, task.Group, task.Description, task.Priority, task.UseBootTime, task.Triggers?.Count);
 
@@ -625,17 +616,18 @@ public partial class TaskEditorViewModel : ViewModelBase, IParameterReceiver
             Description = task.Description;
             Priority = task.Priority;
             UseBootTime = task.UseBootTime;
+            SetTriggerTypeFlags(task.ScheduleType);
+            LoadRandomSchedule(task.ScheduleType == TriggerType.Random
+                ? task.PendingRandomSchedule ?? task.RandomSchedule ?? new RandomScheduleOptions()
+                : new RandomScheduleOptions());
+            CronExpression = string.Empty;
+            RepeatCount = -1;
+            RepeatIntervalMinutes = 30;
 
             // 从触发器加载
             if (task.Triggers is { Count: > 0 })
             {
                 var trigger = task.Triggers[0];
-                // 必须显式设置类型标志，因为 SelectedTriggerType 默认值可能与触发类型相同，
-                // 导致 [ObservableProperty] 不触发变更
-                IsCronType = trigger.Type == TriggerType.Cron;
-                IsSimpleType = trigger.Type == TriggerType.Simple;
-                IsOnStartupType = trigger.Type == TriggerType.OnStartup;
-                SelectedTriggerType = trigger.Type;
                 CronExpression = trigger.Type == TriggerType.Cron ? trigger.TriggerDisplay : string.Empty;
                 RepeatCount = trigger.RepeatCount;
                 if (trigger.RepeatInterval.HasValue)
@@ -789,53 +781,31 @@ public partial class TaskEditorViewModel : ViewModelBase, IParameterReceiver
                 { "UpdatedAt", now }
             };
 
+            var schedule = new TaskCreateRequest
+            {
+                Name = TaskName,
+                Group = Group,
+                Description = Description,
+                JobType = typeof(CommandJob),
+                JobData = jobData,
+                TriggerType = SelectedTriggerType,
+                RepeatCount = RepeatCount,
+                RepeatInterval = TimeSpan.FromMinutes(RepeatIntervalMinutes),
+                CronExpression = CronExpression,
+                UseBootTime = UseBootTime,
+                RandomSchedule = IsRandomType ? BuildRandomSchedule() : null
+            };
             if (IsEditMode && _editingTask != null)
             {
-                var request = new TaskUpdateRequest
+                await _taskService.UpdateTaskAsync(_editingTask.Name, _editingTask.Group, new TaskUpdateRequest
                 {
                     Description = Description,
-                    JobData = jobData
-                };
-                await _taskService.UpdateTaskAsync(_editingTask.Name, _editingTask.Group, request, ct);
-
-                // 更新触发器配置
-                if (_editingTask.Triggers.Count > 0)
-                {
-                    var trigger = _editingTask.Triggers[0];
-                    if (SelectedTriggerType == TriggerType.Cron)
-                    {
-                        if (!string.IsNullOrWhiteSpace(CronExpression))
-                            await _taskService.UpdateCronTriggerAsync(trigger.Name!, trigger.Group!, CronExpression, ct);
-                    }
-                    else if (SelectedTriggerType == TriggerType.OnStartup)
-                    {
-                        await _taskService.UpdateOnStartupTriggerAsync(trigger.Name!, trigger.Group!, ct);
-                    }
-                    else
-                    {
-                        await _taskService.UpdateSimpleTriggerAsync(
-                            trigger.Name!, trigger.Group!,
-                            RepeatCount, TimeSpan.FromMinutes(RepeatIntervalMinutes), ct, UseBootTime);
-                    }
-                }
-            }
-            else
-            {
-                var request = new TaskCreateRequest
-                {
-                    Name = TaskName,
-                    Group = Group,
-                    Description = Description,
-                    JobType = typeof(CommandJob),
                     JobData = jobData,
-                    TriggerType = SelectedTriggerType,
-                    RepeatCount = RepeatCount,
-                    RepeatInterval = TimeSpan.FromMinutes(RepeatIntervalMinutes),
-                    CronExpression = CronExpression,
-                    UseBootTime = UseBootTime
-                };
-                await _taskService.CreateTaskAsync(request, ct);
+                    ExpectedVersion = _editingTask.Version,
+                    Schedule = schedule
+                }, ct);
             }
+            else await _taskService.CreateTaskAsync(schedule, ct);
 
             _cts.Cancel();
             ShowToast("保存成功");
@@ -843,8 +813,14 @@ public partial class TaskEditorViewModel : ViewModelBase, IParameterReceiver
         }
         catch (Exception ex)
         {
+            var message = ex.Message;
+            var accepted = message.StartsWith("schedule_saved：", StringComparison.Ordinal);
+            if (accepted || message.StartsWith("task_busy：", StringComparison.Ordinal) || message.StartsWith("concurrent_update：", StringComparison.Ordinal))
+                message = message[(message.IndexOf('：') + 1)..];
+            ValidationMessage = message;
+            HasSaveConflict = ex.Message.Contains("concurrent_update", StringComparison.Ordinal);
             _logger.LogError(ex, "保存任务失败");
-            ShowToast($"保存失败: {ex.Message}", NotificationType.Error);
+            ShowToast(accepted ? message : $"保存失败: {message}", accepted ? NotificationType.Warning : NotificationType.Error);
         }
         finally
         {
@@ -993,6 +969,7 @@ public partial class TaskEditorViewModel : ViewModelBase, IParameterReceiver
         UseBootTime = model.UseBootTime;
 
         SetTriggerTypeFlags(model.TriggerType);
+        if (model.RandomSchedule != null) LoadRandomSchedule(model.RandomSchedule);
         CronExpression = model.CronExpression;
         RepeatCount = model.RepeatCount;
 
@@ -1099,6 +1076,7 @@ public partial class TaskEditorViewModel : ViewModelBase, IParameterReceiver
             Group = Group,
             Description = Description,
             TriggerType = SelectedTriggerType,
+            RandomSchedule = IsRandomType ? BuildRandomSchedule() : null,
             RepeatCount = RepeatCount,
             RepeatInterval = TimeSpan.FromMinutes(RepeatIntervalMinutes).ToString(),
             CronExpression = CronExpression,

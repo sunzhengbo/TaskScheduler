@@ -8,6 +8,8 @@ namespace TaskScheduler.Core.Services;
 public interface IExecutionLogService
 {
     /// <summary>记录一次执行</summary>
+    Task<ExecutionLog?> GetByRequestAsync(string requestId, string? instanceId = null, CancellationToken ct = default);
+
     Task RecordExecutionAsync(ExecutionLog log, CancellationToken ct = default);
 
     /// <summary>根据 ID 查询单条日志</summary>

@@ -4,7 +4,8 @@ public enum TriggerType
 {
     Simple,
     Cron,
-    OnStartup
+    OnStartup,
+    Random
 }
 
 public enum TriggerState
@@ -19,6 +20,8 @@ public enum TriggerState
 
 public class TriggerInfo
 {
+    public bool IsSynthetic { get; set; }
+    public string? RandomDisplay { get; set; }
     public string? Name { get; set; }
     public string? Group { get; set; }
     public TriggerType Type { get; set; }
@@ -39,6 +42,7 @@ public class TriggerInfo
                 ? $"每 {RepeatInterval.Value.TotalMinutes:0} 分钟"
                 : $"每 {RepeatInterval.Value.TotalMinutes:0} 分钟 x {RepeatCount}",
         TriggerType.OnStartup => "应用启动时",
+        TriggerType.Random => RandomDisplay ?? "随机调度",
         _ => Type.ToString()
     };
 

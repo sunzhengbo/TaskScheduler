@@ -25,5 +25,8 @@ public interface IIpcSyncService : IDisposable
     /// <summary>
     /// 请求正在运行的宿主调度器立即触发任务；若宿主在线并成功接收则返回 true
     /// </summary>
+    Task<ManualExecutionResult> RequestManualExecutionAsync(ManualExecutionRequest request, CancellationToken ct = default) =>
+        Task.FromResult(new ManualExecutionResult(ManualExecutionStatus.Rejected, request.RequestId, "legacy_protocol", "当前通道不支持人工执行协议。"));
+
     Task<bool> RequestTriggerJobNowAsync(string jobName, string jobGroup, CancellationToken ct = default);
 }

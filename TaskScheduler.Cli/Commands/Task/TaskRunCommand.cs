@@ -1,5 +1,4 @@
 using System.ComponentModel;
-using System.Diagnostics;
 using Spectre.Console;
 using Spectre.Console.Cli;
 using TaskScheduler.Cli.Formatting;
@@ -10,7 +9,6 @@ namespace TaskScheduler.Cli.Commands.Task;
 
 public sealed class TaskRunCommand(
     ITaskSchedulerService taskService,
-    ICommandExecutor commandExecutor,
     IExecutionLogService logService) : AsyncCommand<TaskRunCommand.Settings>
 {
     public sealed class Settings : TaskTargetSettings
@@ -38,120 +36,53 @@ public sealed class TaskRunCommand(
             return 1;
         }
 
-        var backgroundRunning = SchedulerBootstrapService.IsBackgroundSchedulerRunning();
-
-        if (!settings.Direct && backgroundRunning)
+        var request = new ManualExecutionRequest { Name = task.Name, Group = task.Group, ExpectedVersion = task.Version };
+        if (settings.Direct || !SchedulerBootstrapService.IsBackgroundSchedulerRunning())
         {
-            var beforeLogs = await logService.GetLogsAsync(task.Name, task.Group, null, 1, 1, cancellationToken);
-            var lastLogId = beforeLogs.FirstOrDefault()?.Id ?? 0;
-
-            var triggeredViaIpc = await taskService.TriggerJobAsync(task.Name, task.Group, cancellationToken);
-            if (!triggeredViaIpc)
-            {
-                CliOutputFormatter.PrintWarning("检测到后台调度器未响应实时 IPC 同步通道（可能运行的是未集成 IPC 的旧版本），将自动回退在当前进程内直接执行。");
-            }
-            else
-            {
-                if (!settings.Wait)
-                {
-                    CliOutputFormatter.PrintSuccess($"任务 '{task.Group}.{task.Name}' 已交由后台调度器触发执行", settings.Json);
-                    return 0;
-                }
-
-                var timeoutSeconds = Math.Max(1, settings.TimeoutSeconds);
-                using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                cts.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
-                ExecutionLog? matchedLog = null;
-
-                try
-                {
-                    while (!cts.Token.IsCancellationRequested)
-                    {
-                        await System.Threading.Tasks.Task.Delay(300, cts.Token);
-                        var latest = await logService.GetLogsAsync(task.Name, task.Group, null, 1, 1, cts.Token);
-                        if (latest.Count > 0 && latest[0].Id > lastLogId)
-                        {
-                            matchedLog = latest[0];
-                            break;
-                        }
-                    }
-                }
-                catch (OperationCanceledException)
-                {
-                    // 正常响应超时或用户 Ctrl+C 中断
-                }
-
-                if (matchedLog == null)
-                {
-                    var reason = cancellationToken.IsCancellationRequested
-                        ? "已取消等待后台任务执行结果"
-                        : $"等待后台任务执行结果超时（{timeoutSeconds} 秒）";
-                    CliOutputFormatter.PrintError(reason, settings.Json);
-                    return 1;
-                }
-
-                PrintExecutionResult(matchedLog, settings.Json);
-                return matchedLog.Status == ExecutionStatus.Success ? 0 : 1;
-            }
+            var direct = await taskService.ExecuteManualDirectAsync(request, cancellationToken);
+            PrintExecutionResult(direct, settings.Json);
+            return direct.Status == ExecutionStatus.Success ? 0 : 1;
         }
 
-        // 在当前 CLI 进程内直接执行命令并写入执行日志
-        var command = CommandModel.DeserializeFromJson(task.CommandJson);
-        if (command == null || string.IsNullOrWhiteSpace(command.Content))
+        var response = await taskService.RequestManualExecutionAsync(request, cancellationToken);
+        if (response.Status == ManualExecutionStatus.NotSent)
         {
-            CliOutputFormatter.PrintError($"任务 '{task.Group}.{task.Name}' 未配置有效命令内容", settings.Json);
+            cancellationToken.ThrowIfCancellationRequested();
+            var direct = await taskService.ExecuteManualDirectAsync(request, cancellationToken);
+            PrintExecutionResult(direct, settings.Json);
+            return direct.Status == ExecutionStatus.Success ? 0 : 1;
+        }
+        if (response.Status == ManualExecutionStatus.Rejected)
+        {
+            CliOutputFormatter.PrintError(response.Display, settings.Json);
             return 1;
         }
-
-        var startTime = DateTime.UtcNow;
-        var stopwatch = Stopwatch.StartNew();
-        var status = ExecutionStatus.Success;
-        int? exitCode = null;
-        string? output = null;
-        string? error = null;
-
+        if (!settings.Wait)
+        {
+            if (settings.Json) CliOutputFormatter.WriteJson(response);
+            else AnsiConsole.MarkupLine(Markup.Escape($"{response.Display}，请求编号：{request.RequestId}"));
+            return response.Status == ManualExecutionStatus.Accepted ? 0 : 1;
+        }
+        using var wait = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        wait.CancelAfter(TimeSpan.FromSeconds(Math.Max(1, settings.TimeoutSeconds)));
         try
         {
-            var result = await commandExecutor.ExecuteCommandAsync(
-                command,
-                ct: cancellationToken);
-            exitCode = result.ExitCode;
-            output = result.Output;
-            error = result.Error;
-
-            if (result.ExitCode != 0)
+            while (true)
             {
-                status = ExecutionStatus.Failed;
-                error = string.IsNullOrEmpty(result.Error)
-                    ? $"退出码: {result.ExitCode}"
-                    : $"{result.Error}\n退出码: {result.ExitCode}";
+                var log = await logService.GetByRequestAsync(request.RequestId, task.TaskInstanceId, wait.Token);
+                if (log != null)
+                {
+                    PrintExecutionResult(log, settings.Json);
+                    return log.Status == ExecutionStatus.Success ? 0 : 1;
+                }
+                await System.Threading.Tasks.Task.Delay(200, wait.Token);
             }
         }
-        catch (Exception ex)
+        catch (OperationCanceledException)
         {
-            status = ExecutionStatus.Failed;
-            error = ex.Message;
+            CliOutputFormatter.PrintError($"本次执行结果尚未确认，请求编号：{request.RequestId}", settings.Json);
+            return 1;
         }
-
-        stopwatch.Stop();
-
-        var log = new ExecutionLog
-        {
-            JobName = task.Name,
-            JobGroup = task.Group,
-            StartTime = startTime,
-            EndTime = DateTime.UtcNow,
-            DurationMs = stopwatch.ElapsedMilliseconds,
-            ExitCode = exitCode,
-            Status = status,
-            Output = !string.IsNullOrEmpty(output) ? output : null,
-            Error = !string.IsNullOrEmpty(error) ? error : null
-        };
-
-        await logService.RecordExecutionAsync(log, CancellationToken.None);
-
-        PrintExecutionResult(log, settings.Json);
-        return status == ExecutionStatus.Success ? 0 : 1;
     }
 
     private static void PrintExecutionResult(ExecutionLog log, bool isJson)

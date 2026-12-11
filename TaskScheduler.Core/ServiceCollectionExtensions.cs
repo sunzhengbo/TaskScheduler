@@ -57,6 +57,13 @@ public static class ServiceCollectionExtensions
 
         services.AddSingleton<IIpcSyncService, IpcSyncService>();
         services.AddSingleton<ICommandExecutor, CommandExecutor>();
+        services.AddSingleton(TimeProvider.System);
+        services.AddSingleton<RandomScheduleGenerator>();
+        services.AddSingleton<RandomScheduleRepository>();
+        services.AddSingleton<TaskMutationGate>();
+        services.AddSingleton<RandomScheduleCoordinator>();
+        services.AddSingleton<RandomScheduleMaintenance>();
+        services.AddSingleton<ManualExecutionService>();
         services.AddTransient<CommandJob>();
         services.AddSingleton<ITaskSchedulerService, TaskSchedulerService>();
         services.AddSingleton(dbProvider);

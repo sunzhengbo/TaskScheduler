@@ -1,4 +1,6 @@
 using System.ComponentModel;
+
+using Microsoft.Extensions.DependencyInjection;
 using Quartz;
 using Spectre.Console;
 using Spectre.Console.Cli;
@@ -112,6 +114,7 @@ public sealed class DaemonRunCommand(
 
             var scheduler = await schedulerFactory.GetScheduler(CancellationToken.None);
             using var shutdownCts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            await serviceProvider.GetRequiredService<RandomScheduleMaintenance>().StopAsync();
             await scheduler.Shutdown(waitForJobsToComplete: true, shutdownCts.Token);
 
             if (!settings.Json)
@@ -123,6 +126,7 @@ public sealed class DaemonRunCommand(
         }
         finally
         {
+            await serviceProvider.GetRequiredService<RandomScheduleMaintenance>().StopAsync();
             ipcSyncService.Dispose();
             releaseSignal.Set();
             mutexThread.Join(TimeSpan.FromSeconds(2));

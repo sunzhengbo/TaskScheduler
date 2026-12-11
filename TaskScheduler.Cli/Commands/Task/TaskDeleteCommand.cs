@@ -40,7 +40,7 @@ public sealed class TaskDeleteCommand(ITaskSchedulerService taskService) : Async
             }
         }
 
-        await taskService.DeleteTaskAsync(task.Name, task.Group, cancellationToken);
+        await taskService.DeleteTaskAsync(task.Name, task.Group, task.Version, cancellationToken);
         CliOutputFormatter.PrintSuccess($"任务 '{task.Group}.{task.Name}' 已删除", settings.Json);
         return 0;
     }

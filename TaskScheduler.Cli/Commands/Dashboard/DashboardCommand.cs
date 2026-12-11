@@ -34,6 +34,7 @@ public sealed class DashboardCommand(
         var cronRunning = 0;
         var simpleRunning = 0;
         var startupRunning = 0;
+        var randomRunning = 0;
         var runningCount = 0;
         var pausedCount = 0;
         var failedCount = 0;
@@ -51,6 +52,7 @@ public sealed class DashboardCommand(
                     hasRunning = true;
                     if (trigger.Type == TriggerType.Cron) cronRunning++;
                     else if (trigger.Type == TriggerType.OnStartup) startupRunning++;
+                    else if (trigger.Type == TriggerType.Random) randomRunning++;
                     else simpleRunning++;
                 }
                 else if (trigger.State == TriggerState.Paused)
@@ -99,6 +101,7 @@ public sealed class DashboardCommand(
                     cronRunning,
                     simpleRunning,
                     startupRunning,
+                    randomRunning,
                     pausedCount,
                     failedCount
                 },
@@ -130,6 +133,7 @@ public sealed class DashboardCommand(
         if (cronRunning > 0) runningParts.Add($"Cron {cronRunning}");
         if (simpleRunning > 0) runningParts.Add($"简单 {simpleRunning}");
         if (startupRunning > 0) runningParts.Add($"开机 {startupRunning}");
+        if (randomRunning > 0) runningParts.Add($"随机 {randomRunning}");
         var runningSub = runningParts.Count > 0 ? string.Join(" · ", runningParts) : "无";
 
         var statsTable = new Table()

@@ -53,7 +53,7 @@ public partial class TaskDetailViewModel : ViewModelBase, IParameterReceiver
         if (parameter is ScheduledTaskDetail task)
         {
             CurrentTask = task;
-            LoadDetailCommand.Execute(null);
+            _ = LoadByNameCoreAsync(task.Name, task.Group);
         }
         else if (parameter is ValueTuple<string, string> nameGroup)
         {
@@ -77,12 +77,6 @@ public partial class TaskDetailViewModel : ViewModelBase, IParameterReceiver
             _logger.LogError(ex, "通过名称加载任务详情失败: {Name}.{Group}", name, group);
             ShowToast("加载任务详情失败", NotificationType.Error);
         }
-    }
-
-    [RelayCommand]
-    private async Task LoadDetailAsync(CancellationToken ct)
-    {
-        await LoadDetailCoreAsync(ct);
     }
 
     private async Task LoadDetailCoreAsync(CancellationToken ct = default)
@@ -114,6 +108,39 @@ public partial class TaskDetailViewModel : ViewModelBase, IParameterReceiver
         finally { IsLoading = false; }
     }
 
+    public bool IsRandomTask => CurrentTask?.ScheduleType == TriggerType.Random;
+    public bool HasPendingConversion => CurrentTask?.PendingConversion != null;
+    partial void OnCurrentTaskChanged(ScheduledTaskDetail? value)
+    {
+        OnPropertyChanged(nameof(IsRandomTask));
+        OnPropertyChanged(nameof(HasPendingConversion));
+    }
+
+    [RelayCommand]
+    private Task RetryConversionAsync() => RecoverConversionCoreAsync(false);
+
+    [RelayCommand]
+    private Task AbandonConversionAsync() => RecoverConversionCoreAsync(true);
+
+    private async Task RecoverConversionCoreAsync(bool abandon)
+    {
+        if (CurrentTask?.PendingConversion == null) return;
+        try
+        {
+            if (abandon)
+            {
+                var answer = await MessageBox.ShowAsync("放弃转换会保留安全停用状态，不会恢复已取消的今日计划，是否继续？", "放弃转换", MessageBoxIcon.Warning, MessageBoxButton.YesNo);
+                if (answer != MessageBoxResult.Yes) return;
+            }
+            await _taskService.RecoverScheduleAsync(CurrentTask.PendingConversion.OperationId, abandon);
+            await LoadByNameCoreAsync(CurrentTask.Name, CurrentTask.Group);
+        }
+        catch (Exception ex)
+        {
+            await HandleActionFailureAsync(ex, "恢复任务转换失败");
+        }
+    }
+
     [RelayCommand]
     private void GoBack() => _navigation.GoBack();
 
@@ -121,18 +148,26 @@ public partial class TaskDetailViewModel : ViewModelBase, IParameterReceiver
     private async Task PauseAsync(CancellationToken ct)
     {
         if (CurrentTask == null) return;
-        await _taskService.PauseTaskAsync(CurrentTask.Name, CurrentTask.Group, ct);
-        await LoadByNameCoreAsync(CurrentTask.Name, CurrentTask.Group);
-        ShowToast("任务已暂停");
+        try
+        {
+            await _taskService.PauseTaskAsync(CurrentTask.Name, CurrentTask.Group, CurrentTask.Version, ct);
+            await LoadByNameCoreAsync(CurrentTask.Name, CurrentTask.Group);
+            ShowToast("任务已暂停");
+        }
+        catch (Exception ex) { await HandleActionFailureAsync(ex, "暂停任务失败"); }
     }
 
     [RelayCommand]
     private async Task ResumeAsync(CancellationToken ct)
     {
         if (CurrentTask == null) return;
-        await _taskService.ResumeTaskAsync(CurrentTask.Name, CurrentTask.Group, ct);
-        await LoadByNameCoreAsync(CurrentTask.Name, CurrentTask.Group);
-        ShowToast("任务已恢复");
+        try
+        {
+            await _taskService.ResumeTaskAsync(CurrentTask.Name, CurrentTask.Group, CurrentTask.Version, ct);
+            await LoadByNameCoreAsync(CurrentTask.Name, CurrentTask.Group);
+            ShowToast("任务已恢复");
+        }
+        catch (Exception ex) { await HandleActionFailureAsync(ex, "恢复任务失败"); }
     }
 
     [RelayCommand]
@@ -147,9 +182,13 @@ public partial class TaskDetailViewModel : ViewModelBase, IParameterReceiver
             MessageBoxButton.YesNo);
         if (result != MessageBoxResult.Yes) return;
 
-        await _taskService.DeleteTaskAsync(CurrentTask.Name, CurrentTask.Group, ct);
-        ShowToast("任务已删除");
-        _navigation.GoBack();
+        try
+        {
+            await _taskService.DeleteTaskAsync(CurrentTask.Name, CurrentTask.Group, CurrentTask.Version, ct);
+            ShowToast("任务已删除");
+            _navigation.GoBack();
+        }
+        catch (Exception ex) { await HandleActionFailureAsync(ex, "删除任务失败"); }
     }
 
     [RelayCommand]
@@ -169,9 +208,25 @@ public partial class TaskDetailViewModel : ViewModelBase, IParameterReceiver
     private async Task ExecuteNowAsync(CancellationToken ct)
     {
         if (CurrentTask == null) return;
-        await _taskService.TriggerJobAsync(CurrentTask.Name, CurrentTask.Group, ct);
-        await LoadByNameCoreAsync(CurrentTask.Name, CurrentTask.Group);
-        ShowToast("任务已触发执行");
+        try
+        {
+            var result = await _taskService.TriggerJobAsync(CurrentTask.Name, CurrentTask.Group, CurrentTask.Version, ct);
+            await LoadByNameCoreAsync(CurrentTask.Name, CurrentTask.Group);
+            ShowToast(result.Display, result.Status == ManualExecutionStatus.Accepted ? NotificationType.Success : NotificationType.Warning);
+        }
+        catch (Exception ex) { await HandleActionFailureAsync(ex, "立即执行任务失败"); }
+    }
+
+    private async Task HandleActionFailureAsync(Exception exception, string action)
+    {
+        _logger.LogError(exception, "{Action}: {TaskName}", action, CurrentTask?.Name);
+        var message = exception.Message;
+        var separator = message.IndexOf('：');
+        if (separator >= 0 && message[..separator] is "concurrent_update" or "task_busy" or "conversion_pending")
+            message = message[(separator + 1)..];
+        ShowToast($"{action}: {message}", NotificationType.Error);
+        if (exception.Message.StartsWith("concurrent_update：", StringComparison.Ordinal) && CurrentTask != null)
+            await LoadByNameCoreAsync(CurrentTask.Name, CurrentTask.Group);
     }
 
     /// <summary>

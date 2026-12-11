@@ -157,35 +157,18 @@ public sealed class TaskImportCommand(ITaskSchedulerService taskService) : Async
                 await taskService.UpdateTaskAsync(model.Name, group, new TaskUpdateRequest
                 {
                     Description = model.Description,
-                    JobData = jobData
+                    JobData = jobData,
+                    ExpectedVersion = existing.Version,
+                    Schedule = new TaskCreateRequest
+                    {
+                        TriggerType = model.TriggerType,
+                        CronExpression = model.CronExpression,
+                        RepeatCount = model.RepeatCount,
+                        RepeatInterval = repeatInterval,
+                        UseBootTime = model.UseBootTime,
+                        RandomSchedule = model.RandomSchedule
+                    }
                 }, cancellationToken);
-
-                var existingTrigger = existing.Triggers.FirstOrDefault();
-                var triggerName = !string.IsNullOrWhiteSpace(existingTrigger?.Name)
-                    ? existingTrigger.Name
-                    : $"{model.Name}_trigger";
-                var triggerGroup = !string.IsNullOrWhiteSpace(existingTrigger?.Group)
-                    ? existingTrigger.Group
-                    : group;
-
-                if (model.TriggerType == TriggerType.Cron)
-                {
-                    await taskService.UpdateCronTriggerAsync(triggerName, triggerGroup, model.CronExpression, cancellationToken);
-                }
-                else if (model.TriggerType == TriggerType.OnStartup)
-                {
-                    await taskService.UpdateOnStartupTriggerAsync(triggerName, triggerGroup, cancellationToken);
-                }
-                else
-                {
-                    await taskService.UpdateSimpleTriggerAsync(
-                        triggerName,
-                        triggerGroup,
-                        model.RepeatCount,
-                        repeatInterval,
-                        cancellationToken,
-                        model.UseBootTime);
-                }
 
                 CliOutputFormatter.PrintSuccess($"任务 '{group}.{model.Name}' 覆盖导入成功", settings.Json);
                 return 0;
@@ -202,7 +185,8 @@ public sealed class TaskImportCommand(ITaskSchedulerService taskService) : Async
                 RepeatCount = model.RepeatCount,
                 RepeatInterval = repeatInterval,
                 CronExpression = model.CronExpression,
-                UseBootTime = model.UseBootTime
+                UseBootTime = model.UseBootTime,
+                RandomSchedule = model.RandomSchedule
             };
 
             var taskId = await taskService.CreateTaskAsync(createReq, cancellationToken);

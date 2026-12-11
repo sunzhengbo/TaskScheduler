@@ -5,6 +5,8 @@ public class TaskUpdateRequest
     public string? Description { get; set; }
 
     public IDictionary<string, object?>? JobData { get; set; }
+    public TaskVersion? ExpectedVersion { get; set; }
+    public TaskCreateRequest? Schedule { get; set; }
 }
 
 public class TriggerUpdateRequest

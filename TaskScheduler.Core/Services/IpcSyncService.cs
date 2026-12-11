@@ -2,6 +2,7 @@ using System.IO.Pipes;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.DependencyInjection;
 using Quartz;
 using TaskScheduler.Core.Models;
 
@@ -12,7 +13,8 @@ namespace TaskScheduler.Core.Services;
 /// </summary>
 public sealed class IpcSyncService(
     ISchedulerFactory schedulerFactory,
-    ILogger<IpcSyncService> logger) : IIpcSyncService
+    ILogger<IpcSyncService> logger,
+    IServiceProvider? services = null) : IIpcSyncService
 {
     public const string PipeName = "TaskScheduler_IpcSync_Pipe";
 
@@ -72,6 +74,42 @@ public sealed class IpcSyncService(
 
         return await SendToServerAsync(msg, ct).ConfigureAwait(false);
     }
+
+    public async Task<ManualExecutionResult> RequestManualExecutionAsync(ManualExecutionRequest request, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (_isServerRunning)
+            return await DispatchManualAsync(request, ct).ConfigureAwait(false);
+        if (!SchedulerBootstrapService.IsBackgroundSchedulerRunning())
+            return new(ManualExecutionStatus.NotSent, request.RequestId);
+        var startedWriting = false;
+        try
+        {
+            await using var client = new NamedPipeClientStream(".", PipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(5));
+            await client.ConnectAsync(timeout.Token).ConfigureAwait(false);
+            var message = new SyncMessage { Type = SyncEventType.TriggerJobNow, JobName = request.Name, JobGroup = request.Group, ManualRequest = request };
+            var bytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(message) + "\n");
+            startedWriting = true;
+            await client.WriteAsync(bytes, timeout.Token).ConfigureAwait(false);
+            await client.FlushAsync(timeout.Token).ConfigureAwait(false);
+            using var reader = new StreamReader(client, Encoding.UTF8, false, 1024, true);
+            var reply = await reader.ReadLineAsync(timeout.Token).ConfigureAwait(false);
+            var result = JsonSerializer.Deserialize<ManualExecutionResult>(reply ?? string.Empty);
+            if (result?.RequestId != request.RequestId || !Enum.IsDefined(result.Status)) return new(ManualExecutionStatus.Unknown, request.RequestId);
+            return result;
+        }
+        catch (Exception ex) when (ex is IOException or TimeoutException or OperationCanceledException or JsonException)
+        {
+            if (ct.IsCancellationRequested) ct.ThrowIfCancellationRequested();
+            return new(startedWriting ? ManualExecutionStatus.Unknown : ManualExecutionStatus.NotSent, request.RequestId);
+        }
+    }
+
+    private Task<ManualExecutionResult> DispatchManualAsync(ManualExecutionRequest request, CancellationToken ct) =>
+        services?.GetRequiredService<ManualExecutionService>().SubmitAsync(request, ct)
+        ?? Task.FromResult(new ManualExecutionResult(ManualExecutionStatus.Rejected, request.RequestId, "service_unavailable", "人工执行服务未注册。"));
 
     private async Task<bool> SendToServerAsync(SyncMessage message, CancellationToken ct)
     {
@@ -155,18 +193,24 @@ public sealed class IpcSyncService(
                 using var reader = new StreamReader(server, Encoding.UTF8, detectEncodingFromByteOrderMarks: false, bufferSize: 1024, leaveOpen: true);
                 var line = await reader.ReadLineAsync(ct).ConfigureAwait(false);
                 var success = true;
+                ManualExecutionResult? manualResult = null;
                 if (!string.IsNullOrWhiteSpace(line))
                 {
                     var msg = JsonSerializer.Deserialize<SyncMessage>(line);
                     if (msg != null)
                     {
-                        success = await HandleMessageInternalAsync(msg, ct).ConfigureAwait(false);
+                        if (msg.Type == SyncEventType.TriggerJobNow)
+                        {
+                            if (msg.ManualRequest != null) manualResult = await DispatchManualAsync(msg.ManualRequest, ct).ConfigureAwait(false);
+                            else success = false;
+                        }
+                        else success = await HandleMessageInternalAsync(msg, ct).ConfigureAwait(false);
                     }
                 }
 
                 // 回传 ACK 响应结果
                 await using var writer = new StreamWriter(server, new UTF8Encoding(false), bufferSize: 256, leaveOpen: true);
-                await writer.WriteLineAsync((success ? "OK" : "ERROR").AsMemory(), ct).ConfigureAwait(false);
+                await writer.WriteLineAsync((manualResult != null ? JsonSerializer.Serialize(manualResult) : success ? "OK" : "ERROR").AsMemory(), ct).ConfigureAwait(false);
                 await writer.FlushAsync(ct).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -189,11 +233,13 @@ public sealed class IpcSyncService(
                 !string.IsNullOrWhiteSpace(msg.JobName) &&
                 !string.IsNullOrWhiteSpace(msg.JobGroup))
             {
-                var scheduler = await schedulerFactory.GetScheduler(ct).ConfigureAwait(false);
-                await scheduler.TriggerJob(new JobKey(msg.JobName, msg.JobGroup), ct).ConfigureAwait(false);
+                return false; // 旧人工请求缺少身份和请求编号，不再接受。
             }
             else if (msg.Type == SyncEventType.TasksChanged)
             {
+                // 协调在独立任务中获取任务闸门，IPC 回执不能等待已持锁的发送者。
+                if (services != null)
+                    _ = ReconcileSafelyAsync();
                 await _schedulerWakeLock.WaitAsync(ct).ConfigureAwait(false);
                 try
                 {
@@ -229,6 +275,12 @@ public sealed class IpcSyncService(
 
         InvokeMessageReceived(msg);
         return success;
+    }
+
+    private async Task ReconcileSafelyAsync()
+    {
+        try { await services!.GetRequiredService<RandomScheduleCoordinator>().ReconcileAsync(_serverCts?.Token ?? CancellationToken.None).ConfigureAwait(false); }
+        catch (Exception ex) { logger.LogDebug(ex, "即时随机计划协调未完成，将由周期维护重试"); }
     }
 
     private void InvokeMessageReceived(SyncMessage msg)

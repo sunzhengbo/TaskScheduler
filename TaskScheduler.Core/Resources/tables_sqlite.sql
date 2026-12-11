@@ -186,7 +186,9 @@ CREATE TABLE IF NOT EXISTS execution_logs (
     status NVARCHAR(20) NOT NULL,
     output TEXT,
     error TEXT,
-    remark NVARCHAR(500)
+    remark NVARCHAR(500),
+    execution_request_id TEXT,
+    task_instance_id TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_exec_logs_job ON execution_logs(job_name, job_group);
 CREATE INDEX IF NOT EXISTS idx_exec_logs_time ON execution_logs(start_time DESC);
@@ -208,3 +210,49 @@ CREATE TABLE IF NOT EXISTS app_settings (
     value NVARCHAR(2000),
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
+
+CREATE TABLE IF NOT EXISTS random_schedules (
+    schedule_id TEXT PRIMARY KEY,
+    task_instance_id TEXT NOT NULL,
+    job_name TEXT NOT NULL,
+    job_group TEXT NOT NULL,
+    lifecycle TEXT NOT NULL,
+    control_version INTEGER NOT NULL,
+    state_json TEXT NOT NULL,
+    last_start_utc INTEGER
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_random_active_job ON random_schedules(job_name,job_group) WHERE lifecycle<>'Retired';
+CREATE TABLE IF NOT EXISTS random_daily_plans (
+    plan_id TEXT PRIMARY KEY,
+    schedule_id TEXT NOT NULL REFERENCES random_schedules(schedule_id),
+    business_date TEXT NOT NULL,
+    source_version INTEGER NOT NULL,
+    rule_json TEXT NOT NULL,
+    is_current INTEGER NOT NULL,
+    outcome TEXT NOT NULL,
+    reason TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_random_current_day ON random_daily_plans(schedule_id,business_date) WHERE is_current=1;
+CREATE TABLE IF NOT EXISTS random_schedule_occurrences (
+    occurrence_id TEXT PRIMARY KEY,
+    plan_id TEXT NOT NULL REFERENCES random_daily_plans(plan_id),
+    ordinal INTEGER NOT NULL,
+    scheduled_utc INTEGER NOT NULL,
+    window_end_utc INTEGER NOT NULL,
+    state TEXT NOT NULL,
+    reason TEXT,
+    claim_token TEXT,
+    owner_session TEXT,
+    claimed_utc INTEGER,
+    finished_utc INTEGER,
+    UNIQUE(plan_id,ordinal)
+);
+CREATE INDEX IF NOT EXISTS idx_random_pending ON random_schedule_occurrences(state,scheduled_utc);
+CREATE TABLE IF NOT EXISTS random_schedule_operations (
+    operation_id TEXT PRIMARY KEY,
+    job_name TEXT NOT NULL,
+    job_group TEXT NOT NULL,
+    stage TEXT NOT NULL,
+    operation_json TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_random_pending_conversion ON random_schedule_operations(job_name,job_group) WHERE stage NOT IN ('Completed','Abandoned');

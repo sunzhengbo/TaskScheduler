@@ -15,7 +15,7 @@ public sealed class TaskResumeCommand(ITaskSchedulerService taskService) : Async
             return 1;
         }
 
-        await taskService.ResumeTaskAsync(task.Name, task.Group, cancellationToken);
+        await taskService.ResumeTaskAsync(task.Name, task.Group, task.Version, cancellationToken);
         CliOutputFormatter.PrintSuccess($"任务 '{task.Group}.{task.Name}' 已恢复运行", settings.Json);
         return 0;
     }

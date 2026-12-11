@@ -9,7 +9,10 @@ namespace TaskScheduler.Core.Models;
 /// </summary>
 public class TaskExportModel
 {
-    public const int CurrentVersion = 2;
+    public const int CurrentVersion = 3;
+
+    [JsonPropertyName("randomSchedule")]
+    public RandomScheduleOptions? RandomSchedule { get; set; }
 
     [JsonPropertyName("version")]
     public int Version { get; set; } = CurrentVersion;
@@ -73,7 +76,8 @@ public class TaskExportModel
             Name = task.Name,
             Group = task.Group,
             Description = task.Description,
-            TriggerType = trigger?.Type ?? TriggerType.Simple,
+            TriggerType = task.ScheduleType == TriggerType.Random ? TriggerType.Random : trigger?.Type ?? task.ScheduleType,
+            RandomSchedule = task.PendingRandomSchedule ?? task.RandomSchedule,
             RepeatCount = trigger?.RepeatCount ?? 0,
             RepeatInterval = trigger?.RepeatInterval?.ToString() ?? "00:05:00",
             CronExpression = trigger?.CronExpression ?? string.Empty,
@@ -98,9 +102,13 @@ public class TaskExportModel
     {
         try
         {
-            return JsonSerializer.Deserialize<TaskExportModel>(json);
+            var model = JsonSerializer.Deserialize<TaskExportModel>(json);
+            if (model == null || model.Version is < 1 or > CurrentVersion || !Enum.IsDefined(model.TriggerType)) return null;
+            if (model.TriggerType == TriggerType.Random)
+                model.RandomSchedule = (model.RandomSchedule ?? throw new ArgumentException("缺少随机调度规则。")).Validate();
+            return model;
         }
-        catch (JsonException)
+        catch (Exception ex) when (ex is JsonException or ArgumentException)
         {
             return null;
         }

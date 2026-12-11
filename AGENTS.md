@@ -43,7 +43,7 @@ dotnet clean TaskScheduler.slnx && dotnet restore TaskScheduler.slnx
 
 ## Testing Commands
 
-No test projects currently exist. When added:
+`TaskScheduler.Tests` is an existing NUnit test project. Use isolated SQLite fixtures and safe commands for scheduler tests; do not run user tasks during verification.
 
 ```bash
 # Run all tests

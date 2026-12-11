@@ -14,6 +14,24 @@ public sealed class TaskUpdateCommand(
 {
     public sealed class Settings : GlobalCommandSettings
     {
+        [CommandOption("--days <DAYS>")]
+        [Description("执行星期，周一至周日为 1～7，例如 1,2,3,4,5")]
+        public string? Days { get; set; }
+        [CommandOption("--window-start <HH:mm>")]
+        public string? WindowStart { get; set; }
+        [CommandOption("--window-end <HH:mm>")]
+        public string? WindowEnd { get; set; }
+        [CommandOption("--daily-count <COUNT>")]
+        public int? DailyCount { get; set; }
+        [CommandOption("--min-interval <HH:mm:ss>")]
+        public string? MinInterval { get; set; }
+        [CommandOption("--backfill-missed-once <ENABLED>")]
+        [Description("每日执行一次时，错过计划后是否在当天补签（true/false）")]
+        public bool? BackfillMissedOnce { get; set; }
+        internal bool HasRandomOptions => Days != null || WindowStart != null || WindowEnd != null || DailyCount.HasValue || MinInterval != null || BackfillMissedOnce.HasValue;
+        internal RandomScheduleOptions ResolveRandomOptions(RandomScheduleOptions? existing = null) =>
+            RandomScheduleOptions.Parse(Days, WindowStart, WindowEnd, DailyCount, MinInterval, existing, BackfillMissedOnce);
+
         [CommandArgument(0, "<NAME>")]
         [Description("要更新的任务名称")]
         public string Name { get; set; } = string.Empty;
@@ -32,7 +50,7 @@ public sealed class TaskUpdateCommand(
         public TaskPriority? Priority { get; set; }
 
         [CommandOption("-t|--trigger-type <TYPE>")]
-        [Description("更新触发器类型（Cron, Simple, OnStartup）")]
+        [Description("更新触发器类型（Cron, Simple, OnStartup, Random）")]
         public TriggerType? TriggerType { get; set; }
 
         [CommandOption("--cron <EXPR>")]
@@ -189,16 +207,22 @@ public sealed class TaskUpdateCommand(
             UpdatedAt = DateTime.UtcNow
         };
 
-        var targetTriggerType = settings.TriggerType ?? existingTrigger?.Type ?? TriggerType.Cron;
+        var targetTriggerType = settings.TriggerType ?? existingTask.ScheduleType;
         var targetPriority = settings.Priority ?? existingTask.Priority;
         var targetUseBootTime = settings.UseBootTime ?? existingTask.UseBootTime;
         var targetDesc = settings.Description ?? existingTask.Description;
 
-        var triggerChanged = settings.TriggerType.HasValue ||
+        var triggerChanged = settings.HasRandomOptions || settings.TriggerType.HasValue ||
                              !string.IsNullOrWhiteSpace(settings.CronExpression) ||
                              settings.IntervalMinutes.HasValue ||
                              settings.RepeatCount.HasValue ||
                              settings.UseBootTime.HasValue;
+
+        if (settings.HasRandomOptions && targetTriggerType != TriggerType.Random)
+        {
+            CliOutputFormatter.PrintError("随机调度参数必须配合 --trigger-type Random 使用。", settings.Json);
+            return 2;
+        }
 
         string? resolvedCron = null;
         double resolvedIntervalMins = 30;
@@ -237,6 +261,14 @@ public sealed class TaskUpdateCommand(
         var now = DateTime.UtcNow.ToString("O");
         var createdAt = existingTask.CreatedAt?.ToUniversalTime().ToString("O") ?? now;
 
+        RandomScheduleOptions? randomOptions = null;
+        try
+        {
+            if (targetTriggerType == TriggerType.Random && triggerChanged)
+                randomOptions = settings.ResolveRandomOptions(existingTask.PendingRandomSchedule ?? existingTask.RandomSchedule);
+        }
+        catch (ArgumentException ex) { CliOutputFormatter.PrintError(ex.Message, settings.Json); return 2; }
+
         var jobData = new Dictionary<string, object?>
         {
             { "Command", JsonSerializer.Serialize(updatedCommand) },
@@ -252,37 +284,18 @@ public sealed class TaskUpdateCommand(
             await taskService.UpdateTaskAsync(existingTask.Name, existingTask.Group, new TaskUpdateRequest
             {
                 Description = targetDesc,
-                JobData = jobData
+                JobData = jobData,
+                ExpectedVersion = existingTask.Version,
+                Schedule = triggerChanged ? new TaskCreateRequest
+                {
+                    TriggerType = targetTriggerType,
+                    CronExpression = resolvedCron ?? string.Empty,
+                    RepeatCount = resolvedRepeatCount,
+                    RepeatInterval = TimeSpan.FromMinutes(resolvedIntervalMins),
+                    UseBootTime = targetUseBootTime,
+                    RandomSchedule = randomOptions
+                } : null
             }, cancellationToken);
-
-            if (triggerChanged)
-            {
-                var triggerName = !string.IsNullOrWhiteSpace(existingTrigger?.Name)
-                    ? existingTrigger.Name
-                    : $"{existingTask.Name}_trigger";
-                var triggerGroup = !string.IsNullOrWhiteSpace(existingTrigger?.Group)
-                    ? existingTrigger.Group
-                    : existingTask.Group;
-
-                if (targetTriggerType == TriggerType.Cron)
-                {
-                    await taskService.UpdateCronTriggerAsync(triggerName, triggerGroup, resolvedCron!, cancellationToken);
-                }
-                else if (targetTriggerType == TriggerType.OnStartup)
-                {
-                    await taskService.UpdateOnStartupTriggerAsync(triggerName, triggerGroup, cancellationToken);
-                }
-                else
-                {
-                    await taskService.UpdateSimpleTriggerAsync(
-                        triggerName,
-                        triggerGroup,
-                        resolvedRepeatCount,
-                        TimeSpan.FromMinutes(resolvedIntervalMins),
-                        cancellationToken,
-                        targetUseBootTime);
-                }
-            }
 
             CliOutputFormatter.PrintSuccess($"任务 '{existingTask.Group}.{existingTask.Name}' 更新成功", settings.Json);
             return 0;

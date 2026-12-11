@@ -152,15 +152,15 @@ public partial class TaskListViewModel : ViewModelBase, IParameterReceiver
         if (SelectedTask == null) return;
         try
         {
-            await _taskService.TriggerJobAsync(SelectedTask.Name, SelectedTask.Group);
+            var result = await _taskService.TriggerJobAsync(SelectedTask.Name, SelectedTask.Group, expectedVersion: SelectedTask.Version);
             await LoadTasksAsync();
+            ShowToast(result.Display, result.Status == ManualExecutionStatus.Accepted ? NotificationType.Success : NotificationType.Warning);
         }
         catch (Exception ex)
             {
                 _logger.LogError(ex, "立即执行任务失败: {TaskName}", SelectedTask.Name);
                 ShowToast("立即执行任务失败", NotificationType.Error);
             }
-            ShowToast("任务已触发执行");
     }
 
     [RelayCommand]
@@ -169,15 +169,15 @@ public partial class TaskListViewModel : ViewModelBase, IParameterReceiver
         if (SelectedTask == null) return;
         try
         {
-            await _taskService.PauseTaskAsync(SelectedTask.Name, SelectedTask.Group);
+            await _taskService.PauseTaskAsync(SelectedTask.Name, SelectedTask.Group, expectedVersion: SelectedTask.Version);
             await LoadTasksAsync();
+            ShowToast("任务已暂停");
         }
         catch (Exception ex)
             {
                 _logger.LogError(ex, "暂停任务失败: {TaskName}", SelectedTask.Name);
                 ShowToast("暂停任务失败", NotificationType.Error);
             }
-            ShowToast("任务已暂停");
     }
 
     [RelayCommand]
@@ -186,15 +186,15 @@ public partial class TaskListViewModel : ViewModelBase, IParameterReceiver
         if (SelectedTask == null) return;
         try
         {
-            await _taskService.ResumeTaskAsync(SelectedTask.Name, SelectedTask.Group);
+            await _taskService.ResumeTaskAsync(SelectedTask.Name, SelectedTask.Group, expectedVersion: SelectedTask.Version);
             await LoadTasksAsync();
+            ShowToast("任务已恢复");
         }
         catch (Exception ex)
             {
                 _logger.LogError(ex, "恢复任务失败: {TaskName}", SelectedTask.Name);
                 ShowToast("恢复任务失败", NotificationType.Error);
             }
-            ShowToast("任务已恢复");
     }
 
     [RelayCommand]
@@ -211,15 +211,15 @@ public partial class TaskListViewModel : ViewModelBase, IParameterReceiver
 
         try
         {
-            await _taskService.DeleteTaskAsync(SelectedTask.Name, SelectedTask.Group);
+            await _taskService.DeleteTaskAsync(SelectedTask.Name, SelectedTask.Group, expectedVersion: SelectedTask.Version);
             await LoadTasksAsync();
+            ShowToast("任务已删除");
         }
         catch (Exception ex)
             {
                 _logger.LogError(ex, "删除任务失败: {TaskName}", SelectedTask.Name);
                 ShowToast("删除任务失败", NotificationType.Error);
             }
-            ShowToast("任务已删除");
     }
 
     [RelayCommand]
@@ -262,15 +262,15 @@ public partial class TaskListViewModel : ViewModelBase, IParameterReceiver
         if (task == null) return;
         try
         {
-            await _taskService.TriggerJobAsync(task.Name, task.Group);
+            var result = await _taskService.TriggerJobAsync(task.Name, task.Group, expectedVersion: task.Version);
             await LoadTasksAsync();
+            ShowToast(result.Display, result.Status == ManualExecutionStatus.Accepted ? NotificationType.Success : NotificationType.Warning);
         }
         catch (Exception ex)
             {
                 _logger.LogError(ex, "立即执行任务失败: {TaskName}", task.Name);
                 ShowToast("立即执行任务失败", NotificationType.Error);
             }
-            ShowToast("任务已触发执行");
     }
 
     /// <summary>
@@ -285,11 +285,11 @@ public partial class TaskListViewModel : ViewModelBase, IParameterReceiver
         {
             if (task.IsEnabled)
             {
-                await _taskService.PauseTaskAsync(task.Name, task.Group);
+                await _taskService.PauseTaskAsync(task.Name, task.Group, expectedVersion: task.Version);
             }
             else
             {
-                await _taskService.ResumeTaskAsync(task.Name, task.Group);
+                await _taskService.ResumeTaskAsync(task.Name, task.Group, expectedVersion: task.Version);
             }
             await LoadTasksAsync();
         }

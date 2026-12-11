@@ -17,12 +17,12 @@ public sealed class TaskToggleCommand(ITaskSchedulerService taskService) : Async
 
         if (task.IsEnabled)
         {
-            await taskService.PauseTaskAsync(task.Name, task.Group, cancellationToken);
+            await taskService.PauseTaskAsync(task.Name, task.Group, task.Version, cancellationToken);
             CliOutputFormatter.PrintSuccess($"任务 '{task.Group}.{task.Name}' 已切换为【暂停】状态", settings.Json);
         }
         else
         {
-            await taskService.ResumeTaskAsync(task.Name, task.Group, cancellationToken);
+            await taskService.ResumeTaskAsync(task.Name, task.Group, task.Version, cancellationToken);
             CliOutputFormatter.PrintSuccess($"任务 '{task.Group}.{task.Name}' 已切换为【启用】状态", settings.Json);
         }
         return 0;

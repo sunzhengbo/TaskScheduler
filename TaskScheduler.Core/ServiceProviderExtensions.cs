@@ -44,6 +44,31 @@ public static class ServiceProviderExtensions
 
             using var command = new SqliteCommand(initAndMigrateSql, connection);
             command.ExecuteNonQuery();
+            // 旧数据库的 CREATE TABLE IF NOT EXISTS 不会添加列，必须单独迁移。
+            using var transaction = connection.BeginTransaction(deferred: false);
+            var columns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            using (var info = connection.CreateCommand())
+            {
+                info.Transaction = transaction;
+                info.CommandText = "PRAGMA table_info(execution_logs)";
+                using var reader = info.ExecuteReader();
+                while (reader.Read()) columns.Add(reader.GetString(1));
+            }
+            foreach (var name in new[] { "execution_request_id", "task_instance_id" })
+            {
+                if (columns.Contains(name)) continue;
+                using var migration = connection.CreateCommand();
+                migration.Transaction = transaction;
+                migration.CommandText = $"ALTER TABLE execution_logs ADD COLUMN {name} TEXT";
+                migration.ExecuteNonQuery();
+            }
+            using (var index = connection.CreateCommand())
+            {
+                index.Transaction = transaction;
+                index.CommandText = "CREATE INDEX IF NOT EXISTS idx_exec_request ON execution_logs(execution_request_id,task_instance_id)";
+                index.ExecuteNonQuery();
+            }
+            transaction.Commit();
         }
         catch (SqliteException ex)
         {

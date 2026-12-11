@@ -55,6 +55,11 @@ public class DatabaseProvider
         var conn = _pool.Get();
         if (conn.State != ConnectionState.Open)
             await conn.OpenAsync(ct).ConfigureAwait(false);
+        using (var command = conn.CreateCommand())
+        {
+            command.CommandText = "PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;";
+            await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        }
         return new PooledSqliteConnection(_pool, conn);
     }
 
@@ -66,6 +71,11 @@ public class DatabaseProvider
         var conn = _pool.Get();
         if (conn.State != ConnectionState.Open)
             conn.Open();
+        using (var command = conn.CreateCommand())
+        {
+            command.CommandText = "PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;";
+            command.ExecuteNonQuery();
+        }
         return new PooledSqliteConnection(_pool, conn);
     }
 }

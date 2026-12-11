@@ -5,6 +5,7 @@ namespace TaskScheduler.Core.Models;
 /// </summary>
 public sealed class SyncMessage
 {
+    public ManualExecutionRequest? ManualRequest { get; set; }
     public SyncEventType Type { get; set; }
 
     public string? JobName { get; set; }

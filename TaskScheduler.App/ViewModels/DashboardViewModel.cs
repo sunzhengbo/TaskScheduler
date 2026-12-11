@@ -95,6 +95,7 @@ public partial class DashboardViewModel : ViewModelBase
             var cronRunning = 0;
             var simpleRunning = 0;
             var startupRunning = 0;
+            var randomRunning = 0;
             RunningCount = 0;
             PausedCount = 0;
             FailedCount = 0;
@@ -114,6 +115,7 @@ public partial class DashboardViewModel : ViewModelBase
                         hasRunning = true;
                         if (trigger.Type == TriggerType.Cron) cronRunning++;
                         else if (trigger.Type == TriggerType.OnStartup) startupRunning++;
+                        else if (trigger.Type == TriggerType.Random) randomRunning++;
                         else simpleRunning++;
                     }
                     else if (trigger.State == TriggerState.Paused)
@@ -140,6 +142,7 @@ public partial class DashboardViewModel : ViewModelBase
             if (cronRunning > 0) runningParts.Add($"Cron {cronRunning}");
             if (simpleRunning > 0) runningParts.Add($"简单 {simpleRunning}");
             if (startupRunning > 0) runningParts.Add($"开机 {startupRunning}");
+            if (randomRunning > 0) runningParts.Add($"随机 {randomRunning}");
             RunningSub = runningParts.Count > 0 ? string.Join(" · ", runningParts) : "无";
 
             PausedSub = PausedCount > 0 ? $"共 {PausedCount} 个任务" : "无";

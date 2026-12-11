@@ -23,30 +23,17 @@
         <Border Grid.Row="0" Padding="24,12"
                 BorderBrush="{DynamicResource SystemControlForegroundBaseMediumLowBrush}"
                 BorderThickness="0,0,0,1">
-            <Grid ColumnDefinitions="Auto,*,Auto">
-                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
-                    <Button Command="{Binding GoBackCommand}" Classes="Flat" Padding="8" CornerRadius="8">
-                        <avalonia:MaterialIcon Kind="ArrowLeft" Width="18" Height="18" />
-                    </Button>
-                    <StackPanel VerticalAlignment="Center">
-                        <StackPanel Orientation="Horizontal" Spacing="10">
-                            <TextBlock Text="{Binding CurrentTask.Name}" FontSize="18" FontWeight="SemiBold"
-                                       VerticalAlignment="Center" />
-                            <controls:StatusBadge
-                                Text="{Binding CurrentTask.FirstTrigger.State, Converter={StaticResource TriggerStateToDisplay}}"
-                                Status="{Binding CurrentTask.FirstTrigger.State, Converter={StaticResource TriggerStateToBadgeStatus}}" />
-                            <controls:StatusBadge
-                                Text="{Binding CurrentTask.LastExecutionStatus, Converter={StaticResource ExecutionStatusToDisplay}}"
-                                Status="{Binding CurrentTask.LastExecutionStatus, Converter={StaticResource ExecutionStatusToBadgeStatus}}"
-                                ToolTip.Tip="{Binding CurrentTask.LastExecutionError}" />
-                        </StackPanel>
-                        <TextBlock Text="{Binding CurrentTask.Description}"
-                                   FontSize="13" Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}"
-                                   Margin="0,2,0,0" TextTrimming="CharacterEllipsis" MaxWidth="500" />
-                    </StackPanel>
+            <Grid ColumnDefinitions="*,Auto">
+                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                    <controls:StatusBadge
+                        Text="{Binding CurrentTask.FirstTrigger.State, Converter={StaticResource TriggerStateToDisplay}}"
+                        Status="{Binding CurrentTask.FirstTrigger.State, Converter={StaticResource TriggerStateToBadgeStatus}}" />
+                    <controls:StatusBadge
+                        Text="{Binding CurrentTask.LastExecutionStatus, Converter={StaticResource ExecutionStatusToDisplay}}"
+                        Status="{Binding CurrentTask.LastExecutionStatus, Converter={StaticResource ExecutionStatusToBadgeStatus}}"
+                        ToolTip.Tip="{Binding CurrentTask.LastExecutionError}" />
                 </StackPanel>
-
-                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                     <Button Command="{Binding ExecuteNowCommand}" Classes="Flat" Padding="10,6" CornerRadius="8"
                             Foreground="#4CAF50" FontWeight="Medium">
                         <StackPanel Orientation="Horizontal" Spacing="6">
@@ -116,7 +103,7 @@
                             <controls:InfoRow Label="任务名称" Value="{Binding CurrentTask.Name}" />
                             <controls:InfoRow Label="分组" Value="{Binding CurrentTask.Group}" />
                             <controls:InfoRow Label="优先级" Value="{Binding CurrentTask.Priority}" />
-                            <controls:InfoRow Label="触发器类型" Value="{Binding CurrentTask.FirstTrigger.Type}" />
+                            <controls:InfoRow Label="触发器类型" Value="{Binding CurrentTask.ScheduleTypeDisplay}" />
                             <ItemsControl ItemsSource="{Binding CurrentTask.Triggers}">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate x:DataType="models:TriggerInfo">
@@ -125,6 +112,30 @@
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
                             <controls:InfoRow Label="使用开机时间" Value="{Binding CurrentTask.UseBootTime}" />
+                            <StackPanel Spacing="4" IsVisible="{Binding IsRandomTask}">
+                                <TextBlock Text="系统本地时间 · 每日最多 100 次" FontSize="11" TextWrapping="Wrap" />
+                                <TextBlock Text="{Binding CurrentTask.RandomDay.Display}" FontSize="12" TextWrapping="Wrap" />
+                                <TextBlock Text="{Binding CurrentTask.PendingRandomSchedule.Display}" FontSize="12" TextWrapping="Wrap" />
+                                <controls:InfoRow Label="待生效日期" Value="{Binding CurrentTask.EffectiveDate}" />
+                                <ScrollViewer MaxHeight="140">
+                                    <ItemsControl ItemsSource="{Binding CurrentTask.RandomOccurrences}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate x:DataType="models:RandomOccurrence">
+                                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                                    <TextBlock Text="{Binding LocalScheduledTime, StringFormat='{}{0:HH:mm:ss}'}" />
+                                                    <TextBlock Text="{Binding StateDisplay}" />
+                                                    <TextBlock Text="{Binding Reason}" TextWrapping="Wrap" FontSize="11" />
+                                                </StackPanel>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </ScrollViewer>
+                            </StackPanel>
+                            <StackPanel IsVisible="{Binding HasPendingConversion}" Spacing="4">
+                                <TextBlock Text="任务转换未完成，可重试或放弃并保留停用状态。" TextWrapping="Wrap" />
+                                <Button Content="重试转换" Command="{Binding RetryConversionCommand}" />
+                                <Button Content="放弃转换" Command="{Binding AbandonConversionCommand}" />
+                            </StackPanel>
                         </StackPanel>
                     </controls:SectionCard>
 

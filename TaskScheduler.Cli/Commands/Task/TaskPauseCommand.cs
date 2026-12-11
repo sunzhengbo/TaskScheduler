@@ -15,7 +15,7 @@ public sealed class TaskPauseCommand(ITaskSchedulerService taskService) : AsyncC
             return 1;
         }
 
-        await taskService.PauseTaskAsync(task.Name, task.Group, cancellationToken);
+        await taskService.PauseTaskAsync(task.Name, task.Group, task.Version, cancellationToken);
         CliOutputFormatter.PrintSuccess($"任务 '{task.Group}.{task.Name}' 已暂停", settings.Json);
         return 0;
     }

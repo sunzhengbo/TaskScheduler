@@ -71,7 +71,18 @@ public sealed class TaskViewCommand(
                     PreviousFireTime = tr?.PreviousFireTime?.ToLocalTime(),
                     CreatedAt = task.CreatedAt?.ToLocalTime(),
                     UpdatedAt = task.UpdatedAt?.ToLocalTime(),
-                    task.Triggers
+                    task.Triggers,
+                    task.ScheduleType,
+                    task.RandomSchedule,
+                    task.PendingRandomSchedule,
+                    task.EffectiveDate,
+                    task.TaskInstanceId,
+                    task.ScheduleId,
+                    task.ControlVersion,
+                    task.LifecycleStatus,
+                    task.PendingConversion,
+                    task.RandomDay,
+                    task.RandomOccurrences
                 },
                 command,
                 statistics = stats,
@@ -112,6 +123,31 @@ public sealed class TaskViewCommand(
             .Header($"[bold cyan]任务详情 — {Markup.Escape(task.Group)}.{Markup.Escape(task.Name)}[/]")
             .Border(BoxBorder.Rounded);
         AnsiConsole.Write(metaPanel);
+
+        if (task.ScheduleType == TriggerType.Random)
+        {
+            var randomGrid = new Grid().AddColumn(new GridColumn().NoWrap().PadRight(3)).AddColumn();
+            randomGrid.AddRow("[grey]当前规则:[/]", Markup.Escape(task.RandomSchedule?.Display ?? "—"));
+            randomGrid.AddRow("[grey]待生效规则:[/]", Markup.Escape(task.PendingRandomSchedule?.Display ?? "—"));
+            randomGrid.AddRow("[grey]生效日期:[/]", task.EffectiveDate?.ToString("yyyy-MM-dd") ?? "—");
+            randomGrid.AddRow("[grey]今日计划:[/]", Markup.Escape(task.RandomDay?.Display ?? "尚未生成"));
+            foreach (var occurrence in task.RandomOccurrences)
+            {
+                var detail = $"{occurrence.LocalScheduledTime:HH:mm:ss} · {occurrence.StateDisplay}";
+                if (!string.IsNullOrWhiteSpace(occurrence.Reason)) detail += $" · {occurrence.Reason}";
+                randomGrid.AddRow("[grey]执行机会:[/]", Markup.Escape(detail));
+            }
+            AnsiConsole.Write(new Panel(randomGrid).Header("[bold cyan]随机调度详情[/]").Border(BoxBorder.Rounded));
+        }
+
+        if (task.PendingConversion is { } conversion)
+        {
+            var conversionGrid = new Grid().AddColumn(new GridColumn().NoWrap().PadRight(3)).AddColumn();
+            conversionGrid.AddRow("[grey]操作编号:[/]", Markup.Escape(conversion.OperationId));
+            conversionGrid.AddRow("[grey]转换阶段:[/]", Markup.Escape(conversion.Stage));
+            conversionGrid.AddRow("[grey]最近错误:[/]", Markup.Escape(conversion.LastError ?? "—"));
+            AnsiConsole.Write(new Panel(conversionGrid).Header("[bold yellow]待恢复转换[/]").Border(BoxBorder.Rounded));
+        }
 
         if (command != null)
         {

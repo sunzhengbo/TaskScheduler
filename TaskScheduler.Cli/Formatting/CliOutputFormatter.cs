@@ -11,6 +11,8 @@ namespace TaskScheduler.Cli.Formatting;
 /// </summary>
 public static class CliOutputFormatter
 {
+    private static readonly string[] DomainErrorCodes = ["task_busy", "concurrent_update", "conversion_pending", "schedule_saved"];
+
     public static readonly JsonSerializerOptions JsonOptions = new()
     {
         WriteIndented = true,
@@ -39,7 +41,9 @@ public static class CliOutputFormatter
     {
         if (isJson)
         {
-            WriteJson(new { success = false, error = message });
+            var code = DomainErrorCodes
+                .FirstOrDefault(value => message.Contains(value + "：", StringComparison.Ordinal));
+            WriteJson(new { success = false, error = message, code, accepted = code == "schedule_saved" });
             return;
         }
         AnsiConsole.MarkupLine($"[red]✖ {Markup.Escape(message)}[/]");

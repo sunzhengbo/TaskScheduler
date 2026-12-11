@@ -20,6 +20,25 @@ public class ScheduledTaskDetail : TaskInfo
     private string _commandJson = "{}";
 
     public List<TriggerInfo> Triggers { get; set; } = new();
+    public TriggerType ScheduleType { get; set; }
+    public string ScheduleTypeDisplay => ScheduleType switch
+    {
+        TriggerType.Random => "随机调度",
+        TriggerType.Cron => "Cron 表达式",
+        TriggerType.OnStartup => "开机启动",
+        _ => "简单间隔"
+    };
+    public RandomScheduleOptions? RandomSchedule { get; set; }
+    public RandomScheduleOptions? PendingRandomSchedule { get; set; }
+    public DateOnly? EffectiveDate { get; set; }
+    public string? TaskInstanceId { get; set; }
+    public string? ScheduleId { get; set; }
+    public long ControlVersion { get; set; }
+    public string LifecycleStatus { get; set; } = "Ready";
+    public IReadOnlyList<RandomOccurrence> RandomOccurrences { get; set; } = [];
+    public RandomDaySummary? RandomDay { get; set; }
+    public ScheduleConversion? PendingConversion { get; set; }
+    public TaskVersion Version => new(TaskInstanceId, ScheduleId, ControlVersion);
 
     /// <summary>第一个触发器（可能为 null）</summary>
     public TriggerInfo? FirstTrigger => Triggers.Count > 0 ? Triggers[0] : null;

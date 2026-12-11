@@ -31,7 +31,7 @@ public class TaskExportModelTests
 
         var json = model.ToJson();
         Assert.That(json, Does.Contain("\"priority\": \"High\""));
-        Assert.That(json, Does.Contain("\"version\": 2"));
+        Assert.That(json, Does.Contain($"\"version\": {TaskExportModel.CurrentVersion}"));
 
         var deserialized = TaskExportModel.FromJson(json);
         Assert.That(deserialized, Is.Not.Null);

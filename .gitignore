@@ -12,3 +12,5 @@ appsettings.*.json
 nuget.config
 /.workbuddy
 /.tasks
+/.build-check
+/.build-output

@@ -3,16 +3,17 @@
              xmlns:local="using:TaskScheduler.App.Controls"
              x:Class="TaskScheduler.App.Controls.InfoRow"
              HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
-    <Grid ColumnDefinitions="*,16,Auto" Margin="0,4"
+    <Grid ColumnDefinitions="112,16,*" Margin="0,6"
           HorizontalAlignment="Stretch">
         <SelectableTextBlock Grid.Column="0"
                               Text="{Binding Label, RelativeSource={RelativeSource AncestorType=local:InfoRow}}"
                               FontSize="14"
-                              VerticalAlignment="Center" />
+                              VerticalAlignment="Top" />
         <SelectableTextBlock Grid.Column="2"
                               Text="{Binding Value, RelativeSource={RelativeSource AncestorType=local:InfoRow}}"
                               FontSize="14" FontWeight="Medium"
-                              VerticalAlignment="Center"
-                              TextWrapping="Wrap" />
+                              VerticalAlignment="Top"
+                              TextWrapping="Wrap"
+                              HorizontalAlignment="Stretch" />
     </Grid>
 </UserControl>

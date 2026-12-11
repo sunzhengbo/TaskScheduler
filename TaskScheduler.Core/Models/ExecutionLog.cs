@@ -5,6 +5,8 @@ namespace TaskScheduler.Core.Models;
 /// </summary>
 public class ExecutionLog
 {
+    public string? ExecutionRequestId { get; set; }
+    public string? TaskInstanceId { get; set; }
     /// <summary>日志 ID</summary>
     public int Id { get; set; }
 

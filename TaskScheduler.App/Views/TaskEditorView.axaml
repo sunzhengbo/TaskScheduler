@@ -3,6 +3,7 @@
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              xmlns:vm="using:TaskScheduler.App.ViewModels"
+             xmlns:models="using:TaskScheduler.App.Models"
              xmlns:conv="using:TaskScheduler.App.Converters"
              xmlns:controls="using:TaskScheduler.App.Controls"
              xmlns:views="using:TaskScheduler.App.Views"
@@ -10,6 +11,10 @@
              x:Class="TaskScheduler.App.Views.TaskEditorView"
              x:DataType="vm:TaskEditorViewModel"
              KeyDown="OnTaskEditorKeyDown">
+
+    <UserControl.Resources>
+        <conv:TriggerTypeToDisplayConverter x:Key="TriggerTypeToDisplay" />
+    </UserControl.Resources>
 
     <!-- 根 grid 只分「横幅」与「内容区」两段：内容区里放两套互斥布局（普通视图 / 最大化视图）靠 IsVisible 切换。
          不能再用 RowSpan 让最大化视图借用普通视图的行——星号行不会因为子元素隐藏而收缩，
@@ -19,9 +24,10 @@
         <Border Grid.Row="0" Margin="24,12,24,0"
                 Background="#33FF6B6B" CornerRadius="8" Padding="12,10"
                 IsVisible="{Binding ValidationMessage, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
-            <TextBlock Text="{Binding ValidationMessage}"
-                       FontSize="13" Foreground="#FF6B6B"
-                       TextWrapping="Wrap" />
+            <StackPanel Spacing="8">
+                <TextBlock Text="{Binding ValidationMessage}" FontSize="13" Foreground="#FF6B6B" TextWrapping="Wrap" />
+                <Button Content="重新加载任务" Command="{Binding ReloadAfterConflictCommand}" IsVisible="{Binding HasSaveConflict}" />
+            </StackPanel>
         </Border>
 
         <!-- 普通视图：沿用原版（改动前）的分区思路——基本信息区 Auto 按内容自适应（任何窗口尺寸都不留白），
@@ -66,56 +72,57 @@
                             <StackPanel Spacing="12">
                                 <StackPanel Spacing="4">
                                     <TextBlock Text="触发器类型" FontSize="13" />
-                                    <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,4,0,0">
-                                        <Border CornerRadius="8" Padding="12,10"
-                                                Background="{DynamicResource SystemControlBackgroundAltHighBrush}"
-                                                BorderBrush="{DynamicResource SystemControlForegroundBaseMediumLowBrush}"
-                                                BorderThickness="1" Cursor="Hand">
-                                            <StackPanel Spacing="2">
-                                                <StackPanel Orientation="Horizontal" Spacing="6">
-                                                    <RadioButton GroupName="TriggerType"
-                                                                 IsChecked="{Binding IsCronType}" />
-                                                    <TextBlock Text="Cron 表达式" FontSize="13" FontWeight="SemiBold"
-                                                               VerticalAlignment="Center" />
-                                                </StackPanel>
-                                                <TextBlock Text="灵活的时间表达式调度"
-                                                           FontSize="11" TextWrapping="Wrap"
-                                                           HorizontalAlignment="Left" />
-                                            </StackPanel>
-                                        </Border>
-                                        <Border CornerRadius="8" Padding="12,10"
-                                                Background="{DynamicResource SystemControlBackgroundAltHighBrush}"
-                                                BorderBrush="{DynamicResource SystemControlForegroundBaseMediumLowBrush}"
-                                                BorderThickness="1" Cursor="Hand">
-                                            <StackPanel Spacing="2">
-                                                <StackPanel Orientation="Horizontal" Spacing="6">
-                                                    <RadioButton GroupName="TriggerType"
-                                                                 IsChecked="{Binding IsSimpleType}" />
-                                                    <TextBlock Text="简单间隔" FontSize="13" FontWeight="SemiBold"
-                                                               VerticalAlignment="Center" />
-                                                </StackPanel>
-                                                <TextBlock Text="固定时间间隔重复执行"
-                                                           FontSize="11" TextWrapping="Wrap"
-                                                           HorizontalAlignment="Left" />
-                                            </StackPanel>
-                                        </Border>
-                                        <Border CornerRadius="8" Padding="12,10"
-                                                Background="{DynamicResource SystemControlBackgroundAltHighBrush}"
-                                                BorderBrush="{DynamicResource SystemControlForegroundBaseMediumLowBrush}"
-                                                BorderThickness="1" Cursor="Hand">
-                                            <StackPanel Spacing="2">
-                                                <StackPanel Orientation="Horizontal" Spacing="6">
-                                                    <RadioButton GroupName="TriggerType"
-                                                                 IsChecked="{Binding IsOnStartupType}" />
-                                                    <TextBlock Text="开机启动" FontSize="13" FontWeight="SemiBold"
-                                                               VerticalAlignment="Center" />
-                                                </StackPanel>
-                                                <TextBlock Text="应用启动时立即执行一次"
-                                                           FontSize="11" TextWrapping="Wrap"
-                                                           HorizontalAlignment="Left" />
-                                            </StackPanel>
-                                        </Border>
+                                    <ComboBox ItemsSource="{Binding AvailableTriggerTypes}"
+                                              SelectedItem="{Binding SelectedTriggerType}"
+                                              HorizontalAlignment="Stretch">
+                                        <ComboBox.ItemTemplate>
+                                            <DataTemplate>
+                                                <TextBlock Text="{Binding Converter={StaticResource TriggerTypeToDisplay}}" />
+                                            </DataTemplate>
+                                        </ComboBox.ItemTemplate>
+                                    </ComboBox>
+                                </StackPanel>
+                                <StackPanel Spacing="8" IsVisible="{Binding IsRandomType}">
+                                    <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center">
+                                        <TextBlock Text="执行星期（系统本地时间）" FontSize="13" VerticalAlignment="Center" />
+                                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="2">
+                                            <Button Content="全选" Command="{Binding SelectRandomDaysCommand}" CommandParameter="all" Classes="Flat" Padding="8,4" />
+                                            <Button Content="工作日" Command="{Binding SelectRandomDaysCommand}" CommandParameter="weekdays" Classes="Flat" Padding="8,4" />
+                                            <Button Content="周末" Command="{Binding SelectRandomDaysCommand}" CommandParameter="weekend" Classes="Flat" Padding="8,4" />
+                                        </StackPanel>
+                                    </Grid>
+                                    <ItemsControl ItemsSource="{Binding RandomWeekdays}">
+                                        <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid Columns="7" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                                        <ItemsControl.ItemTemplate><DataTemplate x:DataType="models:WeekdaySelection"><CheckBox Content="{Binding Label}" IsChecked="{Binding IsSelected}" /></DataTemplate></ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                    <Grid ColumnDefinitions="*,Auto,*" RowDefinitions="Auto,Auto" ColumnSpacing="8" RowSpacing="4">
+                                        <TextBlock Text="开始时间" FontSize="12" />
+                                        <TextBlock Grid.Column="2" Text="结束时间" FontSize="12" />
+                                        <TimePicker Grid.Row="1" SelectedTime="{Binding RandomStartTime}" ClockIdentifier="24HourClock" MinWidth="0" HorizontalAlignment="Stretch" />
+                                        <TextBlock Grid.Row="1" Grid.Column="1" Text="至" VerticalAlignment="Center" HorizontalAlignment="Center" />
+                                        <TimePicker Grid.Row="1" Grid.Column="2" SelectedTime="{Binding RandomEndTime}" ClockIdentifier="24HourClock" MinWidth="0" HorizontalAlignment="Stretch" />
+                                    </Grid>
+                                    <StackPanel Spacing="8">
+                                        <StackPanel Spacing="4">
+                                            <TextBlock Text="每日次数（1～100）" FontSize="12" />
+                                            <NumericUpDown Value="{Binding RandomDailyCount}" Minimum="1" Maximum="100" Increment="1" FormatString="0" />
+                                        </StackPanel>
+                                        <CheckBox Content="错过计划后补签一次（当天内）"
+                                                  IsChecked="{Binding RandomBackfillMissedOnce}"
+                                                  IsVisible="{Binding HasSingleRandomRun}" />
+                                        <StackPanel Spacing="4" IsVisible="{Binding HasMultipleRandomRuns}">
+                                            <TextBlock Text="最小间隔" FontSize="12" />
+                                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                                <NumericUpDown Value="{Binding RandomMinimumGap}" Minimum="1" Increment="1" FormatString="0" />
+                                                <ComboBox Grid.Column="1" ItemsSource="{Binding RandomGapUnits}" SelectedItem="{Binding RandomGapUnit}" />
+                                            </Grid>
+                                            <TextBlock Text="{Binding RandomMaximumGap}" FontSize="11" TextWrapping="Wrap" />
+                                        </StackPanel>
                                     </StackPanel>
+                                    <TextBlock Text="每日随机执行一次；未启用补签时错过直接跳过，启用后当天内可补跑一次，不受原时间窗口限制，跨天不补。取消今天立即生效，其他规则修改从下个选中日期生效。"
+                                               IsVisible="{Binding HasSingleRandomRun}" FontSize="11" TextWrapping="Wrap" />
+                                    <TextBlock Text="每日在选中日期内随机执行多次；每次机会晚于计划时间 5 秒仍未触发则跳过。取消今天立即生效，其他规则修改从下个选中日期生效。"
+                                               IsVisible="{Binding HasMultipleRandomRuns}" FontSize="11" TextWrapping="Wrap" />
                                 </StackPanel>
                                 <StackPanel Spacing="4" IsVisible="{Binding IsCronType}">
                                     <TextBlock Text="Cron 表达式 *" FontSize="13" />

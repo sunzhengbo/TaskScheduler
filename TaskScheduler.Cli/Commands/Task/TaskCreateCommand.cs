@@ -16,6 +16,24 @@ public sealed class TaskCreateCommand(
 {
     public sealed class Settings : GlobalCommandSettings
     {
+        [CommandOption("--days <DAYS>")]
+        [Description("执行星期，周一至周日为 1～7，例如 1,2,3,4,5")]
+        public string? Days { get; set; }
+        [CommandOption("--window-start <HH:mm>")]
+        public string? WindowStart { get; set; }
+        [CommandOption("--window-end <HH:mm>")]
+        public string? WindowEnd { get; set; }
+        [CommandOption("--daily-count <COUNT>")]
+        public int? DailyCount { get; set; }
+        [CommandOption("--min-interval <HH:mm:ss>")]
+        public string? MinInterval { get; set; }
+        [CommandOption("--backfill-missed-once <ENABLED>")]
+        [Description("每日执行一次时，错过计划后是否在当天补签（true/false）")]
+        public bool? BackfillMissedOnce { get; set; }
+        internal bool HasRandomOptions => Days != null || WindowStart != null || WindowEnd != null || DailyCount.HasValue || MinInterval != null || BackfillMissedOnce.HasValue;
+        internal RandomScheduleOptions ResolveRandomOptions(RandomScheduleOptions? existing = null) =>
+            RandomScheduleOptions.Parse(Days, WindowStart, WindowEnd, DailyCount, MinInterval, existing, BackfillMissedOnce);
+
         [CommandOption("-i|--interactive")]
         [Description("启动交互式终端向导逐步创建任务")]
         public bool Interactive { get; set; }
@@ -39,7 +57,7 @@ public sealed class TaskCreateCommand(
         public TaskPriority Priority { get; set; } = TaskPriority.Normal;
 
         [CommandOption("-t|--trigger-type <TYPE>")]
-        [Description("触发器类型（Cron, Simple, OnStartup，默认 Cron）")]
+        [Description("触发器类型（Cron, Simple, OnStartup, Random，默认 Cron）")]
         [DefaultValue(TriggerType.Cron)]
         public TriggerType TriggerType { get; set; } = TriggerType.Cron;
 
@@ -214,6 +232,15 @@ public sealed class TaskCreateCommand(
             Description = settings.CommandDescription
         };
 
+        RandomScheduleOptions? randomOptions = null;
+        if (settings.HasRandomOptions && settings.TriggerType != TriggerType.Random)
+        {
+            CliOutputFormatter.PrintError("随机调度参数必须配合 --trigger-type Random 使用。", settings.Json);
+            return 2;
+        }
+        try { if (settings.TriggerType == TriggerType.Random) randomOptions = settings.ResolveRandomOptions(); }
+        catch (ArgumentException ex) { CliOutputFormatter.PrintError(ex.Message, settings.Json); return 2; }
+
         var now = DateTime.UtcNow.ToString("O");
         var jobData = new Dictionary<string, object?>
         {
@@ -238,7 +265,8 @@ public sealed class TaskCreateCommand(
                 RepeatCount = settings.RepeatCount,
                 RepeatInterval = TimeSpan.FromMinutes(settings.IntervalMinutes),
                 CronExpression = settings.CronExpression ?? string.Empty,
-                UseBootTime = settings.UseBootTime
+                UseBootTime = settings.UseBootTime,
+                RandomSchedule = randomOptions
             };
 
             var taskId = await taskService.CreateTaskAsync(request, cancellationToken);
@@ -313,7 +341,7 @@ public sealed class TaskCreateCommand(
         settings.TriggerType = AnsiConsole.Prompt(
             new SelectionPrompt<TriggerType>()
                 .Title("选择触发器类型:")
-                .AddChoices(TriggerType.Cron, TriggerType.Simple, TriggerType.OnStartup));
+                .AddChoices(TriggerType.Cron, TriggerType.Simple, TriggerType.OnStartup, TriggerType.Random));
 
         if (settings.TriggerType == TriggerType.Cron)
         {
@@ -324,6 +352,17 @@ public sealed class TaskCreateCommand(
             settings.IntervalMinutes = AnsiConsole.Ask("执行间隔 (分钟, >=1):", settings.IntervalMinutes);
             settings.RepeatCount = AnsiConsole.Ask("重复次数 (-1 表示无限重复):", settings.RepeatCount);
             settings.UseBootTime = AnsiConsole.Confirm("是否以系统开机时间为锚点计算触发时刻?", settings.UseBootTime);
+        }
+
+        if (settings.TriggerType == TriggerType.Random)
+        {
+            settings.Days = string.Join(",", AnsiConsole.Prompt(new MultiSelectionPrompt<int>().Title("选择执行星期（周一=1，周日=7）").Required().AddChoices(1, 2, 3, 4, 5, 6, 7)));
+            settings.WindowStart = AnsiConsole.Ask("开始时间 HH:mm:", "08:30");
+            settings.WindowEnd = AnsiConsole.Ask("结束时间 HH:mm:", "09:00");
+            settings.DailyCount = AnsiConsole.Ask("每日次数（1～100）:", 1);
+            settings.MinInterval = settings.DailyCount > 1 ? AnsiConsole.Ask("最小间隔 HH:mm:ss:", "00:01:00") : "00:00:00";
+            if (settings.DailyCount == 1)
+                settings.BackfillMissedOnce = AnsiConsole.Confirm("错过计划后当天内是否补签?", false);
         }
 
         var cmdTypes = CommandTypes.GetConfiguredOrAvailableCommandTypes(allTools);

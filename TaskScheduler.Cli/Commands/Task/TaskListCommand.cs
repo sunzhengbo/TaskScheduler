@@ -82,7 +82,15 @@ public sealed class TaskListCommand(ITaskSchedulerService taskService) : AsyncCo
                 CreatedAt = t.CreatedAt?.ToLocalTime(),
                 UpdatedAt = t.UpdatedAt?.ToLocalTime(),
                 Command = CommandModel.DeserializeFromJson(t.CommandJson),
-                t.Triggers
+                t.Triggers,
+                t.ScheduleType,
+                t.RandomSchedule,
+                t.PendingRandomSchedule,
+                t.EffectiveDate,
+                t.TaskInstanceId,
+                t.ScheduleId,
+                t.ControlVersion,
+                t.LifecycleStatus
             }));
             return 0;
         }

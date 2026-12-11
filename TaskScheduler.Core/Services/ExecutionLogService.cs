@@ -20,8 +20,8 @@ public class ExecutionLogService(DatabaseProvider db, IIpcSyncService? ipcSyncSe
             await using var cmd = conn.CreateCommand();
             cmd.CommandText = """
 
-                                              INSERT INTO execution_logs (job_name, job_group, start_time, end_time, duration_ms, exit_code, status, output, error, remark)
-                                              VALUES (@name, @group, @start, @end, @dur, @exit, @status, @output, @error, @remark)
+                                              INSERT INTO execution_logs (job_name, job_group, start_time, end_time, duration_ms, exit_code, status, output, error, remark, execution_request_id, task_instance_id)
+                                              VALUES (@name, @group, @start, @end, @dur, @exit, @status, @output, @error, @remark, @request, @instance)
                               """;
             cmd.Parameters.AddWithValue("@name", log.JobName);
             cmd.Parameters.AddWithValue("@group", log.JobGroup);
@@ -33,6 +33,8 @@ public class ExecutionLogService(DatabaseProvider db, IIpcSyncService? ipcSyncSe
             cmd.Parameters.AddWithValue("@output", (object?)log.Output ?? DBNull.Value);
             cmd.Parameters.AddWithValue("@error", (object?)log.Error ?? DBNull.Value);
             cmd.Parameters.AddWithValue("@remark", (object?)log.Remark ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("@request", (object?)log.ExecutionRequestId ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("@instance", (object?)log.TaskInstanceId ?? DBNull.Value);
             await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
         }
         finally
@@ -52,7 +54,7 @@ public class ExecutionLogService(DatabaseProvider db, IIpcSyncService? ipcSyncSe
         var conn = pooled.Connection;
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = """
-                          SELECT id, job_name, job_group, start_time, end_time, duration_ms, exit_code, status, output, error, remark
+                          SELECT id, job_name, job_group, start_time, end_time, duration_ms, exit_code, status, output, error, remark, execution_request_id, task_instance_id
                           FROM execution_logs
                           WHERE id = @id
                           LIMIT 1
@@ -72,7 +74,7 @@ public class ExecutionLogService(DatabaseProvider db, IIpcSyncService? ipcSyncSe
         var where = BuildWhereClause(cmd, jobName, jobGroup, status, searchKeyword);
         cmd.CommandText = $"""
 
-                                       SELECT id, job_name, job_group, start_time, end_time, duration_ms, exit_code, status, output, error, remark
+                                       SELECT id, job_name, job_group, start_time, end_time, duration_ms, exit_code, status, output, error, remark, execution_request_id, task_instance_id
                                        FROM execution_logs {where}
                                        ORDER BY start_time DESC
                                        LIMIT @limit OFFSET @offset
@@ -213,7 +215,7 @@ public class ExecutionLogService(DatabaseProvider db, IIpcSyncService? ipcSyncSe
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = """
 
-                                      SELECT id, job_name, job_group, start_time, end_time, duration_ms, exit_code, status, output, error, remark
+                                      SELECT id, job_name, job_group, start_time, end_time, duration_ms, exit_code, status, output, error, remark, execution_request_id, task_instance_id
                                       FROM execution_logs
                                       ORDER BY start_time DESC
                                       LIMIT @count
@@ -229,7 +231,7 @@ public class ExecutionLogService(DatabaseProvider db, IIpcSyncService? ipcSyncSe
         var conn = pooled.Connection;
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = """
-                          SELECT e.id, e.job_name, e.job_group, e.start_time, e.end_time, e.duration_ms, e.exit_code, e.status, e.output, e.error, e.remark
+                          SELECT e.id, e.job_name, e.job_group, e.start_time, e.end_time, e.duration_ms, e.exit_code, e.status, e.output, e.error, e.remark, e.execution_request_id, e.task_instance_id
                           FROM execution_logs e
                           INNER JOIN (
                               SELECT MAX(id) AS max_id
@@ -253,7 +255,7 @@ public class ExecutionLogService(DatabaseProvider db, IIpcSyncService? ipcSyncSe
         var conn = pooled.Connection;
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = """
-                          SELECT id, job_name, job_group, start_time, end_time, duration_ms, exit_code, status, output, error, remark
+                          SELECT id, job_name, job_group, start_time, end_time, duration_ms, exit_code, status, output, error, remark, execution_request_id, task_instance_id
                           FROM execution_logs
                           WHERE job_name = @name AND job_group = @group
                           ORDER BY start_time DESC
@@ -262,6 +264,17 @@ public class ExecutionLogService(DatabaseProvider db, IIpcSyncService? ipcSyncSe
         cmd.Parameters.AddWithValue("@name", jobName);
         cmd.Parameters.AddWithValue("@group", jobGroup);
         var logs = await ReadLogsAsync(cmd, ct).ConfigureAwait(false);
+        return logs.Count > 0 ? logs[0] : null;
+    }
+
+    public async Task<ExecutionLog?> GetByRequestAsync(string requestId, string? instanceId = null, CancellationToken ct = default)
+    {
+        await using var pooled = await db.GetConnectionAsync(ct).ConfigureAwait(false);
+        using var command = pooled.Connection.CreateCommand();
+        command.CommandText = "SELECT id,job_name,job_group,start_time,end_time,duration_ms,exit_code,status,output,error,remark,execution_request_id,task_instance_id FROM execution_logs WHERE execution_request_id=@r AND (@i IS NULL OR task_instance_id=@i) ORDER BY id DESC LIMIT 1";
+        command.Parameters.AddWithValue("@r", requestId);
+        command.Parameters.AddWithValue("@i", (object?)instanceId ?? DBNull.Value);
+        var logs = await ReadLogsAsync(command, ct).ConfigureAwait(false);
         return logs.Count > 0 ? logs[0] : null;
     }
 
@@ -317,7 +330,9 @@ public class ExecutionLogService(DatabaseProvider db, IIpcSyncService? ipcSyncSe
                 Status = Enum.Parse<ExecutionStatus>(reader.GetString(7)),
                 Output = reader.IsDBNull(8) ? null : reader.GetString(8),
                 Error = reader.IsDBNull(9) ? null : reader.GetString(9),
-                Remark = reader.IsDBNull(10) ? null : reader.GetString(10)
+                Remark = reader.IsDBNull(10) ? null : reader.GetString(10),
+                ExecutionRequestId = reader.IsDBNull(11) ? null : reader.GetString(11),
+                TaskInstanceId = reader.IsDBNull(12) ? null : reader.GetString(12)
             });
         }
 

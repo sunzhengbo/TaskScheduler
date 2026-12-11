@@ -321,6 +321,7 @@ public class App : Application
                     // 2. 在后台线程关闭 Quartz Scheduler（避免在 UI 线程同步阻塞导致死锁）
                     try
                     {
+                        await serviceProvider.GetRequiredService<RandomScheduleMaintenance>().StopAsync();
                         var scheduler = await schedulerFactory.GetScheduler();
                         await Task.Run(async () =>
                         {

@@ -9,9 +9,13 @@ using TaskScheduler.Core.Models;
 
 namespace TaskScheduler.Core.Services;
 
-public class TaskSchedulerService(
+public partial class TaskSchedulerService(
     IScheduler scheduler,
     ILogger<TaskSchedulerService> logger,
+    RandomScheduleCoordinator randomCoordinator,
+    RandomScheduleRepository randomRepository,
+    TaskMutationGate mutationGate,
+    ManualExecutionService manualExecution,
     IIpcSyncService? ipcSyncService = null,
     IExecutionLogService? executionLogService = null) : ITaskSchedulerService
 {
@@ -76,7 +80,7 @@ public class TaskSchedulerService(
         return null;
     }
 
-    private static DateTimeOffset CalculateStartTime(bool useBootTime, TimeSpan interval, ILogger? logger = null)
+    internal static DateTimeOffset CalculateStartTime(bool useBootTime, TimeSpan interval, ILogger? logger = null)
     {
         if (!useBootTime)
             return DateTimeOffset.UtcNow.Add(interval);
@@ -128,7 +132,7 @@ public class TaskSchedulerService(
             : Task.CompletedTask;
     }
 
-    public async Task<string> CreateTaskAsync(TaskCreateRequest request, CancellationToken ct = default)
+    private async Task<string> CreateTaskCoreAsync(TaskCreateRequest request, CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(request.Name);
         ArgumentException.ThrowIfNullOrWhiteSpace(request.Group);
@@ -149,6 +153,8 @@ public class TaskSchedulerService(
         {
             jobDataMap["RunOnStartup"] = true.ToString();
         }
+        jobDataMap[RandomScheduleCoordinator.InstanceKey] = Guid.NewGuid().ToString("N");
+        jobDataMap[RandomScheduleCoordinator.ControlVersionKey] = RandomScheduleCoordinator.ControlVersionValue(1);
 
         var jobDetail = JobBuilder.Create(request.JobType)
             .WithIdentity(jobKey)
@@ -160,7 +166,6 @@ public class TaskSchedulerService(
         if (request.TriggerType == TriggerType.OnStartup)
         {
             await scheduler.AddJob(jobDetail, replace: true, ct).ConfigureAwait(false);
-            await NotifyTasksChangedAsync(request.Name, request.Group, ct).ConfigureAwait(false);
             return $"{request.Group}.{request.Name}";
         }
 
@@ -192,15 +197,13 @@ public class TaskSchedulerService(
         }
 
         await scheduler.ScheduleJob(jobDetail, trigger, ct).ConfigureAwait(false);
-        await NotifyTasksChangedAsync(request.Name, request.Group, ct).ConfigureAwait(false);
         return $"{request.Group}.{request.Name}";
     }
 
-    public async Task DeleteTaskAsync(string jobName, string jobGroup, CancellationToken ct = default)
+    private async Task DeleteTaskCoreAsync(string jobName, string jobGroup, CancellationToken ct = default)
     {
         var jobKey = new JobKey(jobName, jobGroup);
         await scheduler.DeleteJob(jobKey, ct).ConfigureAwait(false);
-        await NotifyTasksChangedAsync(jobName, jobGroup, ct).ConfigureAwait(false);
     }
 
     public async Task DeleteTaskById(string taskId, CancellationToken ct = default)
@@ -209,7 +212,7 @@ public class TaskSchedulerService(
         await DeleteTaskAsync(name, group, ct).ConfigureAwait(false);
     }
 
-    public async Task UpdateTaskAsync(string jobName, string jobGroup, TaskUpdateRequest request,
+    private async Task UpdateTaskCoreAsync(string jobName, string jobGroup, TaskUpdateRequest request,
         CancellationToken ct = default)
     {
         var jobKey = new JobKey(jobName, jobGroup);
@@ -244,7 +247,6 @@ public class TaskSchedulerService(
             .Build();
 
         await scheduler.AddJob(newJob, true, true, ct).ConfigureAwait(false);
-        await NotifyTasksChangedAsync(jobName, jobGroup, ct).ConfigureAwait(false);
     }
 
     public async Task<ScheduledTaskDetail?> GetTaskAsync(string jobName, string jobGroup,
@@ -263,11 +265,13 @@ public class TaskSchedulerService(
     public async Task<IReadOnlyList<ScheduledTaskDetail>> GetAllTasksAsync(CancellationToken ct = default)
     {
         var jobKeys = await scheduler.GetJobKeys(GroupMatcher<JobKey>.AnyGroup(), ct).ConfigureAwait(false);
+        var randomRead = await ReadRandomContextAsync(ct).ConfigureAwait(false);
+        jobKeys = jobKeys.Concat(randomRead.States.Keys).Distinct().ToArray();
         var tasks = new List<ScheduledTaskDetail>();
 
         foreach (var jobKey in jobKeys)
         {
-            var task = await GetTaskDetailAsync(jobKey, ct).ConfigureAwait(false);
+            var task = await GetTaskDetailAsync(jobKey, ct, randomRead).ConfigureAwait(false);
             if (task != null)
             {
                 tasks.Add(task);
@@ -303,11 +307,13 @@ public class TaskSchedulerService(
     {
         var matcher = GroupMatcher<JobKey>.GroupEquals(groupName);
         var jobKeys = await scheduler.GetJobKeys(matcher, ct).ConfigureAwait(false);
+        var randomRead = await ReadRandomContextAsync(ct).ConfigureAwait(false);
+        jobKeys = jobKeys.Concat(randomRead.States.Keys.Where(k => k.Group == groupName)).Distinct().ToArray();
         var tasks = new List<ScheduledTaskDetail>();
 
         foreach (var jobKey in jobKeys)
         {
-            var task = await GetTaskDetailAsync(jobKey, ct).ConfigureAwait(false);
+            var task = await GetTaskDetailAsync(jobKey, ct, randomRead).ConfigureAwait(false);
             if (task != null)
             {
                 tasks.Add(task);
@@ -341,10 +347,10 @@ public class TaskSchedulerService(
     public async Task<IReadOnlyList<string>> GetJobGroupsAsync(CancellationToken ct = default)
     {
         var groups = await scheduler.GetJobGroupNames(ct).ConfigureAwait(false);
-        return groups.ToList();
+        return groups.Concat((await randomRepository.GetAllAsync(ct).ConfigureAwait(false)).Select(s => s.Group)).Distinct().ToList();
     }
 
-    public async Task PauseTaskAsync(string jobName, string jobGroup, CancellationToken ct = default)
+    private async Task PauseTaskCoreAsync(string jobName, string jobGroup, CancellationToken ct = default)
     {
         var jobKey = new JobKey(jobName, jobGroup);
         var jobDetail = await scheduler.GetJobDetail(jobKey, ct).ConfigureAwait(false);
@@ -354,15 +360,13 @@ public class TaskSchedulerService(
         {
             jobDetail.JobDataMap["IsPaused"] = "true";
             await scheduler.AddJob(jobDetail, replace: true, ct).ConfigureAwait(false);
-            await NotifyTasksChangedAsync(jobName, jobGroup, ct).ConfigureAwait(false);
             return;
         }
 
         await scheduler.PauseJob(jobKey, ct).ConfigureAwait(false);
-        await NotifyTasksChangedAsync(jobName, jobGroup, ct).ConfigureAwait(false);
     }
 
-    public async Task ResumeTaskAsync(string jobName, string jobGroup, CancellationToken ct = default)
+    private async Task ResumeTaskCoreAsync(string jobName, string jobGroup, CancellationToken ct = default)
     {
         var jobKey = new JobKey(jobName, jobGroup);
         var jobDetail = await scheduler.GetJobDetail(jobKey, ct).ConfigureAwait(false);
@@ -372,41 +376,23 @@ public class TaskSchedulerService(
         {
             jobDetail.JobDataMap.Remove("IsPaused");
             await scheduler.AddJob(jobDetail, replace: true, ct).ConfigureAwait(false);
-            await NotifyTasksChangedAsync(jobName, jobGroup, ct).ConfigureAwait(false);
             return;
         }
 
         await scheduler.ResumeJob(jobKey, ct).ConfigureAwait(false);
-        await NotifyTasksChangedAsync(jobName, jobGroup, ct).ConfigureAwait(false);
     }
 
     public async Task PauseTriggerAsync(string triggerName, string triggerGroup, CancellationToken ct = default)
     {
-        var triggerKey = new TriggerKey(triggerName, triggerGroup);
-        await scheduler.PauseTrigger(triggerKey, ct).ConfigureAwait(false);
-        await NotifyTasksChangedAsync(ct: ct).ConfigureAwait(false);
+        await SetPhysicalTriggerPausedAsync(triggerName, triggerGroup, true, ct).ConfigureAwait(false);
     }
 
     public async Task ResumeTriggerAsync(string triggerName, string triggerGroup, CancellationToken ct = default)
     {
-        var triggerKey = new TriggerKey(triggerName, triggerGroup);
-        await scheduler.ResumeTrigger(triggerKey, ct).ConfigureAwait(false);
-        await NotifyTasksChangedAsync(ct: ct).ConfigureAwait(false);
+        await SetPhysicalTriggerPausedAsync(triggerName, triggerGroup, false, ct).ConfigureAwait(false);
     }
 
-    public async Task<bool> TriggerJobAsync(string jobName, string jobGroup, CancellationToken ct = default)
-    {
-        if (ipcSyncService != null)
-        {
-            return await ipcSyncService.RequestTriggerJobNowAsync(jobName, jobGroup, ct).ConfigureAwait(false);
-        }
-
-        var jobKey = new JobKey(jobName, jobGroup);
-        await scheduler.TriggerJob(jobKey, ct).ConfigureAwait(false);
-        return true;
-    }
-
-    public async Task UpdateCronTriggerAsync(string triggerName, string triggerGroup, string cronExpression,
+    private async Task UpdateCronTriggerCoreAsync(string triggerName, string triggerGroup, string cronExpression,
         CancellationToken ct = default)
     {
         var triggerKey = new TriggerKey(triggerName, triggerGroup);
@@ -437,10 +423,9 @@ public class TaskSchedulerService(
             await scheduler.ScheduleJob(newTrigger, ct).ConfigureAwait(false);
         }
 
-        await NotifyTasksChangedAsync(jobName, triggerGroup, ct).ConfigureAwait(false);
     }
 
-    public async Task UpdateSimpleTriggerAsync(string triggerName, string triggerGroup, int repeatCount,
+    private async Task UpdateSimpleTriggerCoreAsync(string triggerName, string triggerGroup, int repeatCount,
         TimeSpan interval, CancellationToken ct = default, bool useBootTime = false)
     {
         var triggerKey = new TriggerKey(triggerName, triggerGroup);
@@ -479,10 +464,9 @@ public class TaskSchedulerService(
             await scheduler.ScheduleJob(newTrigger, ct).ConfigureAwait(false);
         }
 
-        await NotifyTasksChangedAsync(jobName, triggerGroup, ct).ConfigureAwait(false);
     }
 
-    public async Task UpdateOnStartupTriggerAsync(string triggerName, string triggerGroup,
+    private async Task UpdateOnStartupTriggerCoreAsync(string triggerName, string triggerGroup,
         CancellationToken ct = default)
     {
         var jobName = triggerName.EndsWith("_trigger", StringComparison.Ordinal)
@@ -507,7 +491,6 @@ public class TaskSchedulerService(
             .StoreDurably()
             .Build();
         await scheduler.AddJob(updatedJob, replace: true, ct).ConfigureAwait(false);
-        await NotifyTasksChangedAsync(jobName, triggerGroup, ct).ConfigureAwait(false);
     }
 
     /// <inheritdoc />
@@ -518,8 +501,9 @@ public class TaskSchedulerService(
 
         foreach (var jobKey in jobKeys)
         {
+            await using var mutation = await mutationGate.EnterAsync(jobKey.Name, jobKey.Group, ct).ConfigureAwait(false);
             var jobDetail = await scheduler.GetJobDetail(jobKey, ct).ConfigureAwait(false);
-            if (jobDetail == null)
+            if (jobDetail == null || RandomScheduleCoordinator.IsRandom(jobDetail))
                 continue;
 
             var triggers = await scheduler.GetTriggersOfJob(jobKey, ct).ConfigureAwait(false);
@@ -633,18 +617,39 @@ public class TaskSchedulerService(
         logger.LogInformation("应用启动时触发了 {Count} 个开机启动任务", count);
     }
 
-    private async Task<ScheduledTaskDetail?> GetTaskDetailAsync(JobKey jobKey, CancellationToken ct)
+    private async Task<ScheduledTaskDetail?> GetTaskDetailAsync(JobKey jobKey, CancellationToken ct, RandomReadContext? randomRead = null)
     {
         var jobDetail = await scheduler.GetJobDetail(jobKey, ct).ConfigureAwait(false);
-        if (jobDetail == null)
+        var state = randomRead != null ? randomRead.States.GetValueOrDefault(jobKey)
+            : await randomRepository.GetAsync(jobKey.Name, jobKey.Group, ct).ConfigureAwait(false);
+        if (jobDetail == null && state?.Bootstrap != null)
+            jobDetail = RandomScheduleCoordinator.BuildJob(state.Bootstrap, state.TaskInstanceId, state.ScheduleId);
+        if (jobDetail == null) return null;
+        var isRandom = RandomScheduleCoordinator.IsRandom(jobDetail);
+        if (!isRandom)
         {
-            return null;
+            jobDetail = await EnsureRegularTaskIdentityAsync(jobDetail, ct).ConfigureAwait(false);
+            if (jobDetail == null) return null;
         }
-
-        var triggers = await scheduler.GetTriggersOfJob(jobKey, ct).ConfigureAwait(false);
+        IReadOnlyCollection<ITrigger> triggers = isRandom ? [] : await scheduler.GetTriggersOfJob(jobKey, ct).ConfigureAwait(false);
         var triggerInfos = new List<TriggerInfo>();
 
-        var runOnStartup = IsRunOnStartup(jobDetail);
+        var runOnStartup = !isRandom && IsRunOnStartup(jobDetail);
+        if (isRandom)
+        {
+            var nextTimes = randomRead?.NextTimes ?? await randomRepository.GetNextTimesAsync(ct).ConfigureAwait(false);
+            triggerInfos.Add(new TriggerInfo
+            {
+                Name = $"random/{state?.ScheduleId ?? "missing"}",
+                Group = jobKey.Group,
+                Type = TriggerType.Random,
+                IsSynthetic = true,
+                RandomDisplay = state?.ActiveRule.Display ?? "随机调度（初始化异常）",
+                State = state == null || state.Lifecycle != "Ready" ? Models.TriggerState.Error : state.IsPaused ? Models.TriggerState.Paused : Models.TriggerState.Normal,
+                NextFireTime = state != null && nextTimes.TryGetValue(state.ScheduleId, out var next) ? next.ToLocalTime() : null,
+                PreviousFireTime = state?.LastRandomStartUtc?.ToLocalTime()
+            });
+        }
 
         var expectedTriggerName = GetTriggerName(jobKey.Name);
         foreach (var trigger in triggers)
@@ -673,6 +678,9 @@ public class TaskSchedulerService(
             });
         }
 
+        var scheduleType = Enum.TryParse<TriggerType>(jobDetail.JobDataMap.GetOptionalString("ScheduleType"), true, out var configuredType) && Enum.IsDefined(configuredType)
+            ? configuredType
+            : isRandom ? TriggerType.Random : triggerInfos.FirstOrDefault()?.Type ?? TriggerType.Simple;
         var result = new ScheduledTaskDetail
         {
             Name = jobDetail.Key.Name,
@@ -681,7 +689,19 @@ public class TaskSchedulerService(
             JobClassName = jobDetail.JobType.FullName ?? string.Empty,
             IsDurable = jobDetail.Durable,
             RequestsRecovery = jobDetail.RequestsRecovery,
-            Triggers = triggerInfos
+            Triggers = triggerInfos,
+            ScheduleType = scheduleType,
+            RandomSchedule = state?.ActiveRule,
+            PendingRandomSchedule = state?.PendingRule,
+            EffectiveDate = state?.EffectiveDate,
+            TaskInstanceId = jobDetail.JobDataMap.GetOptionalString(RandomScheduleCoordinator.InstanceKey),
+            ScheduleId = state?.ScheduleId ?? jobDetail.JobDataMap.GetOptionalString(RandomScheduleCoordinator.ScheduleKey),
+            ControlVersion = state?.ControlVersion ?? ReadRegularControlVersion(jobDetail),
+            LifecycleStatus = state?.Lifecycle ?? (isRandom ? "初始化异常" : "Ready"),
+            PendingConversion = (randomRead?.Conversions ?? await randomRepository.GetConversionsAsync(ct).ConfigureAwait(false)).FirstOrDefault(o => o.Name == jobKey.Name && o.Group == jobKey.Group),
+            RandomDay = isRandom && state != null && randomRead == null ? await randomRepository.GetDayAsync(state.ScheduleId, randomCoordinator.Today, ct).ConfigureAwait(false) : null,
+            RandomOccurrences = isRandom && state != null && randomRead == null
+                ? await randomRepository.GetOccurrencesAsync(state.ScheduleId, randomCoordinator.Today, ct).ConfigureAwait(false) : []
         };
 
         if (jobDetail.JobDataMap.TryGetValue("Command", out var commandVal))

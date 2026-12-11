@@ -103,6 +103,7 @@ internal static class Program
             // 2. 任务管理模块
             config.AddBranch("task", task =>
             {
+                task.AddCommand<TaskRecoverCommand>("recover").WithDescription("重试或放弃未完成的任务类型转换");
                 task.SetDescription("定时任务管理（列表、查看、新建、编辑、运行、暂停、恢复、删除、测试、导入导出、统计）");
 
                 task.AddCommand<TaskListCommand>("list")

@@ -233,3 +233,21 @@ public sealed class TypeResolver(IServiceProvider provider) : ITypeResolver, IDi
 ### 阶段五：编译验证与双端联调测试
 - [x] 全解决方案编译检查（确保 0 警告、0 错误，Nullable 引用检查全部通过）。
 - [x] 逐项运行 CLI 命令验证功能对等性（创建/编辑/导入/导出/立即执行/日志查看/工具配置/设置读写/JSON 输出）。
+
+### 随机调度（Random）
+
+GUI“触发器配置”选择“随机调度”，勾选周一至周日，设置同日时间范围、每日次数（1～100）；多次时设置最小间隔。每日一次时可启用 `--backfill-missed-once true`：错过计划时间后，当天内可补跑一次，不受原执行窗口结束时间限制；跨天不补。未启用时错过直接跳过，晚到容忍 5 秒。范围和星期跟随系统本地时间，最小间隔不大于范围长度除以次数；一般规则修改从下个选中日期生效，取消今天对应星期立即取消今日剩余机会。
+
+```powershell
+tscli task create --name "每日签到" --trigger-type Random --days "1,2,3,4,5,6,7" --window-start "08:30" --window-end "09:00" --daily-count 1 --cmd-type PowerShell --cmd-file "D:\scripts\checkin.ps1" --json
+tscli task update "每日签到" --daily-count 3 --min-interval "00:05:00" --json
+tscli task view "每日签到" --json
+```
+
+`task list/view --json` 包含任务级调度类型、规则、待生效规则、日期和身份版本；详情额外包含今日机会及状态。随机任务使用一个逻辑调度项，不把内部物理触发器逐条显示。导出格式 v3 保存随机规则，复制/导入不复制运行计划，旧格式仍可读取。
+
+暂停期间不新增物理触发器，恢复时跳过过期机会并补齐有效投影。仅 GUI 或 `tscli daemon run` 拥有进程内定时维护，CLI 保存任务后退出不会继续调度。
+
+人工 `task run --direct`、后台执行和合法本地回退共用 Core 授权。后台返回 Accepted、Rejected、NotSent 或 Unknown；拒绝与结果未知都不会自动再执行。`--wait` 通过本次请求编号查询日志，避免误取随机自动执行的输出。
+
+转换未完成时，GUI 详情提供重试/放弃，CLI 对应 `task recover --operation-id <ID> [--abandon] --json`。放弃会保留安全停用状态，不恢复已取消的今日计划。升级后应重启旧 GUI 并使用同目录新版 CLI，旧后台的文本回执无法证明本次请求是否执行。

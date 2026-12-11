@@ -57,6 +57,9 @@ public static class SchedulerBootstrapService
         var schedulerLogger = serviceProvider.GetRequiredService<ILoggerFactory>().CreateLogger("SchedulerInit");
         var scheduler = await schedulerFactory.GetScheduler(ct).ConfigureAwait(false);
 
+        var randomMaintenance = serviceProvider.GetRequiredService<RandomScheduleMaintenance>();
+        await randomMaintenance.InitializeAsync(ct).ConfigureAwait(false);
+
         var originallyPausedKeys = await RecordPausedTriggersAsync(scheduler, schedulerLogger, ct).ConfigureAwait(false);
         await RescheduleSimpleTriggersAsync(serviceProvider, schedulerLogger, ct).ConfigureAwait(false);
         await RestorePausedTriggersAsync(scheduler, originallyPausedKeys, schedulerLogger, ct).ConfigureAwait(false);
@@ -66,6 +69,7 @@ public static class SchedulerBootstrapService
 
         // 阶段2：启动调度器（此时所有触发器已重调度完毕，不会 misfire）
         await scheduler.Start(ct).ConfigureAwait(false);
+        randomMaintenance.Start();
         schedulerLogger.LogInformation("Quartz Scheduler started");
 
         // 阶段3：调度器启动后，按需触发开机启动任务
@@ -110,6 +114,8 @@ public static class SchedulerBootstrapService
             var allJobKeys = await scheduler.GetJobKeys(GroupMatcher<JobKey>.AnyGroup(), ct).ConfigureAwait(false);
             foreach (var jk in allJobKeys)
             {
+                var job = await scheduler.GetJobDetail(jk, ct).ConfigureAwait(false);
+                if (job != null && RandomScheduleCoordinator.IsRandom(job)) continue;
                 var triggers = await scheduler.GetTriggersOfJob(jk, ct).ConfigureAwait(false);
                 foreach (var t in triggers)
                 {
