@@ -1,4 +1,5 @@
 ﻿using System;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Platform;
 using CommunityToolkit.Mvvm.Messaging;
@@ -46,6 +47,20 @@ public class TrayIconService : IDisposable
             WeakReferenceMessenger.Default.Send<TokenMessages.ShowWindowMessage>();
 
         _trayIcon.IsVisible = true;
+
+        // Avalonia 12.2+ 不再在 TrayIcon 构造函数中直接创建原生托盘图标，
+        // 必须通过 TrayIcon.Icons 附加属性挂载到 Application 才会触发 Attach()
+        if (Application.Current is { } app)
+        {
+            var icons = TrayIcon.GetIcons(app);
+            if (icons is null)
+            {
+                icons = [];
+                TrayIcon.SetIcons(app, icons);
+            }
+
+            icons.Add(_trayIcon);
+        }
     }
 
     private WindowIcon CreateTrayIcon()
@@ -60,6 +75,11 @@ public class TrayIconService : IDisposable
     public void Dispose()
     {
         GC.SuppressFinalize(this);
+        if (Application.Current is { } app)
+        {
+            TrayIcon.GetIcons(app)?.Remove(_trayIcon);
+        }
+
         _trayIcon.Dispose();
     }
 }
