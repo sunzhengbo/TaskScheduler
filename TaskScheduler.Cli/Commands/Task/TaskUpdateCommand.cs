@@ -240,7 +240,7 @@ public sealed class TaskUpdateCommand(
                 }
 
                 var normalizedCron = TaskSchedulerService.NormalizeCronExpression(resolvedCron);
-                if (!Quartz.CronExpression.IsValidExpression(normalizedCron))
+                if (!Quartz.CronExpression.TryParse(normalizedCron, out _))
                 {
                     CliOutputFormatter.PrintError($"无效的 Cron 表达式: '{resolvedCron}'。支持标准 5 字段（如 '*/5 * * * *'）或 Quartz 6-7 字段格式（如 '0 */5 * * * ?'）。", settings.Json);
                     return 2;

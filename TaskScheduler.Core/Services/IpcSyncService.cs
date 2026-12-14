@@ -244,10 +244,12 @@ public sealed class IpcSyncService(
                 try
                 {
                     var scheduler = await schedulerFactory.GetScheduler(ct).ConfigureAwait(false);
-                    if (scheduler.IsStarted && !scheduler.InStandbyMode)
+                    var status = await scheduler.GetStatus(ct).ConfigureAwait(false);
+                    if (status == SchedulerStatus.Running)
                     {
-                        var executing = await scheduler.GetCurrentlyExecutingJobs(ct).ConfigureAwait(false);
-                        if (executing.Count == 0)
+                        var executing = await scheduler.QueryFireInstances(
+                            new FireInstanceQuery { State = FireInstanceState.Executing }, ct).ConfigureAwait(false);
+                        if (executing.Items.Count == 0)
                         {
                             await scheduler.Standby(ct).ConfigureAwait(false);
                             await scheduler.Start(ct).ConfigureAwait(false);

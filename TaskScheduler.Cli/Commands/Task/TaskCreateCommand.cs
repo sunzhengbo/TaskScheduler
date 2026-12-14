@@ -200,7 +200,7 @@ public sealed class TaskCreateCommand(
             }
 
             var normalizedCron = TaskSchedulerService.NormalizeCronExpression(settings.CronExpression);
-            if (!Quartz.CronExpression.IsValidExpression(normalizedCron))
+            if (!Quartz.CronExpression.TryParse(normalizedCron, out _))
             {
                 CliOutputFormatter.PrintError($"无效的 Cron 表达式: '{settings.CronExpression}'。支持标准 5 字段（如 '*/5 * * * *'）或 Quartz 6-7 字段格式（如 '0 */5 * * * ?'）。", settings.Json);
                 return 2;

@@ -15,7 +15,7 @@ public class CommandJob(
     RandomScheduleCoordinator coordinator,
     TimeProvider clock) : IJob
 {
-    public async Task Execute(IJobExecutionContext context)
+    public async ValueTask Execute(IJobExecutionContext context, CancellationToken cancellationToken)
     {
         var data = context.Trigger.JobDataMap;
         var source = data.GetOptionalString(RandomScheduleCoordinator.SourceKey);
@@ -25,21 +25,21 @@ public class CommandJob(
         {
             token = await repository.ClaimAsync(data.GetOptionalString(RandomScheduleCoordinator.ScheduleKey) ?? string.Empty,
                 occurrence ?? string.Empty, data.GetOptionalString(RandomScheduleCoordinator.InstanceKey) ?? string.Empty,
-                coordinator.OwnerSessionId, context.CancellationToken).ConfigureAwait(false);
+                coordinator.OwnerSessionId, cancellationToken).ConfigureAwait(false);
             if (token == null) return;
         }
         else if (source == "Manual")
         {
-            var current = await context.Scheduler.GetJobDetail(context.JobDetail.Key, context.CancellationToken).ConfigureAwait(false);
+            var current = await context.Scheduler.GetJobDetail(context.JobDetail.Key, cancellationToken).ConfigureAwait(false);
             var requestedVersion = long.TryParse(data.GetOptionalString(RandomScheduleCoordinator.ControlVersionKey), out var version) ? version : -1;
             var currentVersion = current == null ? -1 : RandomScheduleCoordinator.IsRandom(current)
-                ? (await repository.GetAsync(context.JobDetail.Key.Name, context.JobDetail.Key.Group, context.CancellationToken).ConfigureAwait(false))?.ControlVersion ?? -1
+                ? (await repository.GetAsync(context.JobDetail.Key.Name, context.JobDetail.Key.Group, cancellationToken).ConfigureAwait(false))?.ControlVersion ?? -1
                 : long.TryParse(current.JobDataMap.GetOptionalString(RandomScheduleCoordinator.ControlVersionKey), out var jobVersion) ? jobVersion : -1;
             if (current == null || requestedVersion < 0 || currentVersion != requestedVersion ||
                 !Guid.TryParse(data.GetOptionalString(RandomScheduleCoordinator.RequestKey), out _) ||
                 (current.JobDataMap.GetOptionalString(RandomScheduleCoordinator.InstanceKey) ?? string.Empty) != (data.GetOptionalString(RandomScheduleCoordinator.InstanceKey) ?? string.Empty) ||
                 (current.JobDataMap.GetOptionalString(RandomScheduleCoordinator.ScheduleKey) ?? string.Empty) != (data.GetOptionalString(RandomScheduleCoordinator.ScheduleKey) ?? string.Empty) ||
-                (await repository.GetConversionsAsync(context.CancellationToken).ConfigureAwait(false)).Any(o => o.Name == context.JobDetail.Key.Name && o.Group == context.JobDetail.Key.Group))
+                (await repository.GetConversionsAsync(cancellationToken).ConfigureAwait(false)).Any(o => o.Name == context.JobDetail.Key.Name && o.Group == context.JobDetail.Key.Group))
             {
                 await RecordLogAsync(context, context.JobDetail.Key.Name, context.JobDetail.Key.Group, clock.GetUtcNow().UtcDateTime,
                     0, null, ExecutionStatus.Failed, null, "人工请求目标身份已变化或转换尚未完成").ConfigureAwait(false);
@@ -48,14 +48,14 @@ public class CommandJob(
         }
         else if (RandomScheduleCoordinator.IsRandom(context.JobDetail)) return;
         var success = false;
-        try { success = await ExecuteCommandAsync(context).ConfigureAwait(false); }
+        try { success = await ExecuteCommandAsync(context, cancellationToken).ConfigureAwait(false); }
         finally
         {
             if (token != null) await repository.FinishAsync(occurrence!, token, success, CancellationToken.None).ConfigureAwait(false);
         }
     }
 
-    private async Task<bool> ExecuteCommandAsync(IJobExecutionContext context)
+    private async Task<bool> ExecuteCommandAsync(IJobExecutionContext context, CancellationToken cancellationToken)
     {
         var jobData = context.JobDetail.JobDataMap;
         string? commandJson = null;
@@ -93,7 +93,7 @@ public class CommandJob(
         {
             var result = await commandExecutor.ExecuteCommandAsync(
                 command,
-                context.CancellationToken).ConfigureAwait(false);
+                cancellationToken).ConfigureAwait(false);
             lastExitCode = result.ExitCode;
             if (logger.IsEnabled(LogLevel.Information))
                 logger.LogInformation("命令 '{CommandName}' 执行完成 (退出码: {ExitCode})", command.Name, result.ExitCode);

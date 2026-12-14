@@ -164,14 +164,14 @@ public partial class CommandExecutorResolveTests
     }
 
     [Test]
-    public void Resolve_AllLevelsExhausted_ThrowsFileNotFoundExceptionWithDiagnostics()
+    public async Task Resolve_AllLevelsExhausted_ThrowsFileNotFoundExceptionWithDiagnostics()
     {
         // 构造一个所有探测全部返回 null 的检测服务
         var emptyDetection = new MockDetectionService();
         var executor = new CommandExecutor(NullLogger<CommandExecutor>.Instance, _toolService, emptyDetection);
 
         // 执行未安装的未知语言类型
-        var ex = Assert.ThrowsAsync<FileNotFoundException>(async () =>
+        var ex = await Assert.ThrowsAsync<FileNotFoundException>(async () =>
         {
             await executor.ExecuteCommandAsync("some_code", "UnknownNonExistentType_999");
         });

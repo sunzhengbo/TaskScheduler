@@ -1,6 +1,5 @@
 using Microsoft.Extensions.Logging;
 using Quartz;
-using Quartz.Listener;
 using TaskScheduler.Core.Models;
 using TaskScheduler.Core.Services;
 
@@ -13,7 +12,7 @@ namespace TaskScheduler.Core.Listeners;
 /// </summary>
 public class JobExecutionSyncListener(
     IIpcSyncService ipcSyncService,
-    ILogger<JobExecutionSyncListener> logger) : JobListenerSupport
+    ILogger<JobExecutionSyncListener> logger) : IJobListener
 {
     public const string ListenerName = "JobExecutionSyncListener";
 
@@ -22,9 +21,17 @@ public class JobExecutionSyncListener(
     /// </summary>
     private const int StatePersistenceDelayMs = 250;
 
-    public override string Name => ListenerName;
+    public string Name => ListenerName;
 
-    public override Task JobWasExecuted(
+    public ValueTask JobToBeExecuted(
+        IJobExecutionContext context,
+        CancellationToken cancellationToken = default) => ValueTask.CompletedTask;
+
+    public ValueTask JobExecutionVetoed(
+        IJobExecutionContext context,
+        CancellationToken cancellationToken = default) => ValueTask.CompletedTask;
+
+    public ValueTask JobWasExecuted(
         IJobExecutionContext context,
         JobExecutionException? jobException,
         CancellationToken cancellationToken = default)
@@ -51,6 +58,6 @@ public class JobExecutionSyncListener(
             }
         }, CancellationToken.None);
 
-        return Task.CompletedTask;
+        return ValueTask.CompletedTask;
     }
 }

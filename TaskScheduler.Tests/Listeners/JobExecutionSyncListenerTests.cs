@@ -1,8 +1,6 @@
 using Microsoft.Extensions.Logging.Abstractions;
 using NUnit.Framework;
 using Quartz;
-using Quartz.Impl;
-using Quartz.Impl.Matchers;
 using TaskScheduler.Core.Listeners;
 using TaskScheduler.Core.Models;
 using TaskScheduler.Core.Services;
@@ -37,9 +35,9 @@ public class JobExecutionSyncListenerTests
 
     public class SimpleTestJob : IJob
     {
-        public Task Execute(IJobExecutionContext context)
+        public ValueTask Execute(IJobExecutionContext context, CancellationToken cancellationToken)
         {
-            return Task.CompletedTask;
+            return ValueTask.CompletedTask;
         }
     }
 
@@ -51,8 +49,7 @@ public class JobExecutionSyncListenerTests
 
         Assert.That(listener.Name, Is.EqualTo(JobExecutionSyncListener.ListenerName));
 
-        var schedulerFactory = new StdSchedulerFactory();
-        var scheduler = await schedulerFactory.GetScheduler();
+        var scheduler = await QuartzSchedulerBuilder.Create().BuildScheduler();
         try
         {
             scheduler.ListenerManager.AddJobListener(listener, GroupMatcher<JobKey>.AnyGroup());

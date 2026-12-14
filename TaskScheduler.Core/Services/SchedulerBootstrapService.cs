@@ -1,7 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Quartz;
-using Quartz.Impl.Matchers;
 using TaskScheduler.Core.Listeners;
 using TaskScheduler.Core.Models;
 using TriggerState = Quartz.TriggerState;

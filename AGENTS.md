@@ -4,7 +4,7 @@ This document contains guidelines for agentic coding agents working in the TaskS
 
 ## Project Overview
 
-TaskScheduler is a .NET 10.0 desktop & CLI task scheduling solution using Quartz.NET for scheduling with SQLite persistence. Solution follows clean architecture with the following projects:
+TaskScheduler is a .NET 11.0 desktop & CLI task scheduling solution using Quartz.NET for scheduling with SQLite persistence. Solution follows clean architecture with the following projects:
 
 - **TaskScheduler.App**: Desktop GUI application (Avalonia UI, `OutputType=WinExe` — pure GUI for humans, zero console flash)
 - **TaskScheduler.Cli**: Command-line interface application (`tscli`, Spectre.Console.Cli, `OutputType=Exe` — pure CLI for AI & scripts, automatically copied into `TaskScheduler.App`'s output/publish directory and sharing the same `appsettings.json`)
@@ -64,7 +64,7 @@ dotnet test --collect:"XPlat Code Coverage"
 
 ## C# Conventions
 
-- **Target Framework**: .NET 10.0
+- **Target Framework**: .NET 11.0
 - **Nullable**: Enabled
 - **Implicit Usings**: Enabled
 - **Access Modifiers**: Explicit (public, private, internal)

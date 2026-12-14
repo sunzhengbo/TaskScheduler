@@ -127,8 +127,8 @@ function Invoke-Build {
         }
     }
 
-    # Ensure README.md and README.zh-CN.md are present in package
-    $readmeFiles = @("README.md", "README.zh-CN.md")
+    # Ensure README.md and README.en.md are present in package
+    $readmeFiles = @("README.md", "README.en.md")
     foreach ($rm in $readmeFiles) {
         $sourceRm = Join-Path $SolutionDir $rm
         $destRm = Join-Path $outputDir $rm

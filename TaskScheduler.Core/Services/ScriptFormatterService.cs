@@ -22,7 +22,7 @@ public sealed partial class ScriptFormatterService(
     IInterpreterDetectionService interpreterDetectionService) : IScriptFormatterService
 {
     private const string RoslynToolName = "Roslyn";
-    private const string RoslynVersion = "5.9.0";
+    private static readonly string RoslynVersion = typeof(CSharpSyntaxTree).Assembly.GetName().Version?.ToString(3) ?? "5.12.0";
     private const string DirectivePlaceholderPrefix = "//__TS_DIRECTIVE_";
     private static readonly Version MinimumPrettierVersion = Version.Parse(ScriptFormatterDefaults.MinimumPrettierVersion);
     private static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(5);

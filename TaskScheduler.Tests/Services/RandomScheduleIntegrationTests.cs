@@ -48,7 +48,7 @@ public sealed class RandomScheduleIntegrationTests
         var services = new ServiceCollection().AddLogging();
         services.AddSingleton<Microsoft.Extensions.Logging.ILoggerFactory>(Microsoft.Extensions.Logging.Abstractions.NullLoggerFactory.Instance);
         services.AddTaskScheduler(configuration);
-        services.AddQuartz(q => q.SchedulerName = "RandomTest_" + Guid.NewGuid().ToString("N"));
+        services.AddQuartz(q => q.ConfigureScheduler(o => o.InstanceName = "RandomTest_" + Guid.NewGuid().ToString("N")));
         services.AddSingleton<IIpcSyncService, SilentIpc>();
         services.AddSingleton<ICommandExecutor, SafeExecutor>();
         _provider = services.BuildServiceProvider();
@@ -114,9 +114,9 @@ public sealed class RandomScheduleIntegrationTests
         await _tasks.CreateTaskAsync(Definition("同名"));
         var current = (await _tasks.GetTaskAsync("同名", "DEFAULT"))!;
         Assert.That(current.TaskInstanceId, Is.Not.EqualTo(old.TaskInstanceId));
-        Assert.ThrowsAsync<InvalidOperationException>(async () => await _tasks.UpdateTaskAsync(old.Name, old.Group, new TaskUpdateRequest { ExpectedVersion = old.Version, Description = "旧编辑" }));
+        await Assert.ThrowsAsync<InvalidOperationException>(async () => await _tasks.UpdateTaskAsync(old.Name, old.Group, new TaskUpdateRequest { ExpectedVersion = old.Version, Description = "旧编辑" }));
         var request = new ManualExecutionRequest { Name = old.Name, Group = old.Group, ExpectedVersion = old.Version };
-        Assert.ThrowsAsync<InvalidOperationException>(async () => await _tasks.ExecuteManualDirectAsync(request));
+        await Assert.ThrowsAsync<InvalidOperationException>(async () => await _tasks.ExecuteManualDirectAsync(request));
     }
 
     [TestCase(TriggerType.Cron)]
@@ -260,14 +260,16 @@ public sealed class RandomScheduleIntegrationTests
         }
     }
 
-    private sealed class JobCounter : Quartz.Listener.JobListenerSupport
+    private sealed class JobCounter : IJobListener
     {
-        public override string Name => "验证是否进入执行管线";
+        public string Name => "验证是否进入执行管线";
         public int Count;
-        public override Task JobWasExecuted(IJobExecutionContext context, JobExecutionException? jobException, CancellationToken cancellationToken = default)
+        public ValueTask JobToBeExecuted(IJobExecutionContext context, CancellationToken cancellationToken = default) => ValueTask.CompletedTask;
+        public ValueTask JobExecutionVetoed(IJobExecutionContext context, CancellationToken cancellationToken = default) => ValueTask.CompletedTask;
+        public ValueTask JobWasExecuted(IJobExecutionContext context, JobExecutionException? jobException, CancellationToken cancellationToken = default)
         {
             Interlocked.Increment(ref Count);
-            return Task.CompletedTask;
+            return ValueTask.CompletedTask;
         }
     }
 
@@ -289,16 +291,16 @@ public sealed class RandomScheduleIntegrationTests
             await command.ExecuteNonQueryAsync();
         }
         var counter = new JobCounter();
-        _scheduler.ListenerManager.AddJobListener(counter, Quartz.Impl.Matchers.GroupMatcher<JobKey>.AnyGroup());
+        _scheduler.ListenerManager.AddJobListener(counter, GroupMatcher<JobKey>.AnyGroup());
         var key = new TriggerKey("late-probe");
         var trigger = TriggerBuilder.Create().WithIdentity(key).ForJob(task.Name, task.Group).StartAt(planned)
-            .WithSimpleSchedule(s => s.WithRepeatCount(0).WithMisfireHandlingInstructionNextWithRemainingCount())
+            .WithSimpleSchedule(s => s.WithRepeatCount(0).WithMisfireInstruction(SimpleTriggerMisfireInstruction.NextWithRemainingCount))
             .UsingJobData(RandomScheduleCoordinator.SourceKey, "Random").UsingJobData(RandomScheduleCoordinator.InstanceKey, task.TaskInstanceId!)
             .UsingJobData(RandomScheduleCoordinator.ScheduleKey, task.ScheduleId!).UsingJobData(RandomScheduleCoordinator.OccurrenceKey, occurrence.OccurrenceId).Build();
         await _scheduler.ScheduleJob(trigger);
         await _scheduler.Start();
-        for (var i = 0; i < 40 && await _scheduler.CheckExists(key); i++) await Task.Delay(100);
-        Assert.That(await _scheduler.CheckExists(key), Is.False);
+        for (var i = 0; i < 40 && await _scheduler.Exists(key); i++) await Task.Delay(100);
+        Assert.That(await _scheduler.Exists(key), Is.False);
         var repository = _provider.GetRequiredService<RandomScheduleRepository>();
         var before = (await repository.GetOccurrencesAsync(task.ScheduleId!, occurrence.BusinessDate)).Single();
         using (Assert.EnterMultipleScope())

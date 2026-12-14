@@ -3,7 +3,6 @@ using System.Runtime.InteropServices;
 
 using Microsoft.Extensions.Logging;
 using Quartz;
-using Quartz.Impl.Matchers;
 using Quartz.Impl.Triggers;
 using TaskScheduler.Core.Models;
 
@@ -156,7 +155,8 @@ public partial class TaskSchedulerService(
         jobDataMap[RandomScheduleCoordinator.InstanceKey] = Guid.NewGuid().ToString("N");
         jobDataMap[RandomScheduleCoordinator.ControlVersionKey] = RandomScheduleCoordinator.ControlVersionValue(1);
 
-        var jobDetail = JobBuilder.Create(request.JobType)
+        var jobDetail = JobBuilder.Create()
+            .OfType(request.JobType)
             .WithIdentity(jobKey)
             .WithDescription(request.Description)
             .UsingJobData(jobDataMap)
@@ -165,7 +165,7 @@ public partial class TaskSchedulerService(
 
         if (request.TriggerType == TriggerType.OnStartup)
         {
-            await scheduler.AddJob(jobDetail, replace: true, ct).ConfigureAwait(false);
+            await scheduler.AddJob(jobDetail, AddJobOptions.Replacing, ct).ConfigureAwait(false);
             return $"{request.Group}.{request.Name}";
         }
 
@@ -180,7 +180,7 @@ public partial class TaskSchedulerService(
                 .WithSimpleSchedule(x => x
                     .WithRepeatCount(request.RepeatCount)
                     .WithInterval(request.RepeatInterval)
-                    .WithMisfireHandlingInstructionNextWithRemainingCount())
+                    .WithMisfireInstruction(SimpleTriggerMisfireInstruction.NextWithRemainingCount))
                 .StartAt(startTime)
                 .Build();
         }
@@ -191,12 +191,12 @@ public partial class TaskSchedulerService(
                 .WithIdentity(triggerKey)
                 .WithCronSchedule(normalizedCron, x => x
                     .InTimeZone(TimeZoneInfo.Local)
-                    .WithMisfireHandlingInstructionFireAndProceed())
+                    .WithMisfireInstruction(CronTriggerMisfireInstruction.FireAndProceed))
                 .StartAt(DateTimeOffset.UtcNow)
                 .Build();
         }
 
-        await scheduler.ScheduleJob(jobDetail, trigger, ct).ConfigureAwait(false);
+        await scheduler.ScheduleJob(jobDetail, trigger, new ScheduleJobOptions(), ct).ConfigureAwait(false);
         return $"{request.Group}.{request.Name}";
     }
 
@@ -239,14 +239,15 @@ public partial class TaskSchedulerService(
             }
         }
 
-        var newJob = JobBuilder.Create(jobDetail.JobType)
+        var newJob = JobBuilder.Create()
+            .OfType(jobDetail.JobType)
             .WithIdentity(jobKey)
             .WithDescription(request.Description ?? jobDetail.Description)
             .UsingJobData(jobDataMap)
             .StoreDurably()
             .Build();
 
-        await scheduler.AddJob(newJob, true, true, ct).ConfigureAwait(false);
+        await scheduler.AddJob(newJob, AddJobOptions.ReplacingAndStoringNonDurable, ct).ConfigureAwait(false);
     }
 
     public async Task<ScheduledTaskDetail?> GetTaskAsync(string jobName, string jobGroup,
@@ -264,9 +265,9 @@ public partial class TaskSchedulerService(
 
     public async Task<IReadOnlyList<ScheduledTaskDetail>> GetAllTasksAsync(CancellationToken ct = default)
     {
-        var jobKeys = await scheduler.GetJobKeys(GroupMatcher<JobKey>.AnyGroup(), ct).ConfigureAwait(false);
+        var schedulerKeys = await scheduler.GetJobKeys(GroupMatcher<JobKey>.AnyGroup(), ct).ConfigureAwait(false);
         var randomRead = await ReadRandomContextAsync(ct).ConfigureAwait(false);
-        jobKeys = jobKeys.Concat(randomRead.States.Keys).Distinct().ToArray();
+        var jobKeys = schedulerKeys.Concat(randomRead.States.Keys).Distinct().ToArray();
         var tasks = new List<ScheduledTaskDetail>();
 
         foreach (var jobKey in jobKeys)
@@ -306,9 +307,9 @@ public partial class TaskSchedulerService(
         CancellationToken ct = default)
     {
         var matcher = GroupMatcher<JobKey>.GroupEquals(groupName);
-        var jobKeys = await scheduler.GetJobKeys(matcher, ct).ConfigureAwait(false);
+        var schedulerKeys = await scheduler.GetJobKeys(matcher, ct).ConfigureAwait(false);
         var randomRead = await ReadRandomContextAsync(ct).ConfigureAwait(false);
-        jobKeys = jobKeys.Concat(randomRead.States.Keys.Where(k => k.Group == groupName)).Distinct().ToArray();
+        var jobKeys = schedulerKeys.Concat(randomRead.States.Keys.Where(k => k.Group == groupName)).Distinct().ToArray();
         var tasks = new List<ScheduledTaskDetail>();
 
         foreach (var jobKey in jobKeys)
@@ -359,7 +360,7 @@ public partial class TaskSchedulerService(
         if (IsRunOnStartup(jobDetail))
         {
             jobDetail.JobDataMap["IsPaused"] = "true";
-            await scheduler.AddJob(jobDetail, replace: true, ct).ConfigureAwait(false);
+            await scheduler.AddJob(jobDetail, AddJobOptions.Replacing, ct).ConfigureAwait(false);
             return;
         }
 
@@ -375,7 +376,7 @@ public partial class TaskSchedulerService(
         if (IsRunOnStartup(jobDetail))
         {
             jobDetail.JobDataMap.Remove("IsPaused");
-            await scheduler.AddJob(jobDetail, replace: true, ct).ConfigureAwait(false);
+            await scheduler.AddJob(jobDetail, AddJobOptions.Replacing, ct).ConfigureAwait(false);
             return;
         }
 
@@ -408,7 +409,7 @@ public partial class TaskSchedulerService(
             .ForJob(jobKey)
             .WithCronSchedule(normalizedCron, x => x
                 .InTimeZone(TimeZoneInfo.Local)
-                .WithMisfireHandlingInstructionFireAndProceed())
+                .WithMisfireInstruction(CronTriggerMisfireInstruction.FireAndProceed))
             .StartAt(DateTimeOffset.UtcNow);
 
         var newTrigger = builder.Build();
@@ -420,7 +421,7 @@ public partial class TaskSchedulerService(
         }
         else
         {
-            await scheduler.ScheduleJob(newTrigger, ct).ConfigureAwait(false);
+            await scheduler.ScheduleJob(newTrigger, new ScheduleJobOptions(), ct).ConfigureAwait(false);
         }
 
     }
@@ -442,7 +443,7 @@ public partial class TaskSchedulerService(
             .WithSimpleSchedule(x => x
                 .WithRepeatCount(repeatCount)
                 .WithInterval(interval)
-                .WithMisfireHandlingInstructionNextWithRemainingCount())
+                .WithMisfireInstruction(SimpleTriggerMisfireInstruction.NextWithRemainingCount))
             .StartAt(startTime)
             .Build();
 
@@ -461,7 +462,7 @@ public partial class TaskSchedulerService(
         }
         else
         {
-            await scheduler.ScheduleJob(newTrigger, ct).ConfigureAwait(false);
+            await scheduler.ScheduleJob(newTrigger, new ScheduleJobOptions(), ct).ConfigureAwait(false);
         }
 
     }
@@ -484,13 +485,14 @@ public partial class TaskSchedulerService(
         }
 
         jobDetail.JobDataMap["RunOnStartup"] = true.ToString();
-        var updatedJob = JobBuilder.Create(jobDetail.JobType)
+        var updatedJob = JobBuilder.Create()
+            .OfType(jobDetail.JobType)
             .WithIdentity(jobKey)
             .WithDescription(jobDetail.Description)
             .UsingJobData(jobDetail.JobDataMap)
             .StoreDurably()
             .Build();
-        await scheduler.AddJob(updatedJob, replace: true, ct).ConfigureAwait(false);
+        await scheduler.AddJob(updatedJob, AddJobOptions.Replacing, ct).ConfigureAwait(false);
     }
 
     /// <inheritdoc />
@@ -539,7 +541,7 @@ public partial class TaskSchedulerService(
                     .WithSimpleSchedule(x => x
                         .WithRepeatCount(remainingCount)
                         .WithInterval(interval)
-                        .WithMisfireHandlingInstructionNextWithRemainingCount())
+                        .WithMisfireInstruction(SimpleTriggerMisfireInstruction.NextWithRemainingCount))
                     .StartAt(startTime)
                     .Build();
 
@@ -565,20 +567,20 @@ public partial class TaskSchedulerService(
 
     private static void SetBootTimePreviousFireTime(ITrigger newTrigger, DateTimeOffset startTime, TimeSpan interval)
     {
-        if (newTrigger is AbstractTrigger abstractTrigger)
+        if (newTrigger is Quartz.Extensibility.IMutableTrigger mutableTrigger)
         {
-            abstractTrigger.SetPreviousFireTimeUtc(startTime - interval);
+            mutableTrigger.PreviousFireTimeUtc = startTime - interval;
         }
     }
 
     private static void PreservePreviousFireTime(ITrigger oldTrigger, ITrigger newTrigger)
     {
-        var prevFireTime = oldTrigger.GetPreviousFireTimeUtc();
+        var prevFireTime = oldTrigger.PreviousFireTimeUtc;
         if (!prevFireTime.HasValue) return;
 
-        if (newTrigger is AbstractTrigger abstractTrigger)
+        if (newTrigger is Quartz.Extensibility.IMutableTrigger mutableTrigger)
         {
-            abstractTrigger.SetPreviousFireTimeUtc(prevFireTime);
+            mutableTrigger.PreviousFireTimeUtc = prevFireTime;
         }
     }
 
@@ -719,9 +721,10 @@ public partial class TaskSchedulerService(
                 result.Priority = priority;
         }
 
-        if (jobDetail.JobDataMap.TryGetValue("UseBootTime", out _))
+        if (jobDetail.JobDataMap.TryGetValue("UseBootTime", out var useBootVal)
+            && bool.TryParse(useBootVal?.ToString(), out var useBootTime))
         {
-            result.UseBootTime = jobDetail.JobDataMap.GetBooleanValue("UseBootTime");
+            result.UseBootTime = useBootTime;
         }
 
         if (jobDetail.JobDataMap.TryGetValue("CreatedAt", out var createdAtVal)
@@ -776,8 +779,8 @@ public partial class TaskSchedulerService(
             Name = trigger.Key.Name,
             Group = trigger.Key.Group,
             State = MapTriggerState(state),
-            NextFireTime = trigger.GetNextFireTimeUtc()?.ToLocalTime().DateTime,
-            PreviousFireTime = trigger.GetPreviousFireTimeUtc()?.ToLocalTime().DateTime
+            NextFireTime = trigger.NextFireTimeUtc?.ToLocalTime().DateTime,
+            PreviousFireTime = trigger.PreviousFireTimeUtc?.ToLocalTime().DateTime
         };
 
         switch (trigger)

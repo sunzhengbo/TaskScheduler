@@ -1,7 +1,6 @@
 using Microsoft.Extensions.Logging.Abstractions;
 using NUnit.Framework;
 using Quartz;
-using Quartz.Impl;
 
 using TaskScheduler.Core.Models;
 using TaskScheduler.Core.Services;
@@ -124,14 +123,14 @@ public sealed class RandomScheduleTests
         using var fixture = new TestDatabaseFixture();
         var clock = new Clock(DateTimeOffset.UtcNow);
         var repository = new RandomScheduleRepository(fixture.DatabaseProvider, new RandomScheduleGenerator(), clock);
-        var scheduler = await new StdSchedulerFactory(new System.Collections.Specialized.NameValueCollection { ["quartz.scheduler.instanceName"] = Guid.NewGuid().ToString("N") }).GetScheduler();
+        var scheduler = await QuartzSchedulerBuilder.Create(q => q.ConfigureScheduler(o => o.InstanceName = Guid.NewGuid().ToString("N"))).BuildScheduler();
         try
         {
             var coordinator = new RandomScheduleCoordinator(scheduler, repository, new TaskMutationGate(fixture.DatabaseProvider, clock), clock, NullLogger<RandomScheduleCoordinator>.Instance);
             var operation = new ScheduleConversion { Name = "重建", TaskInstanceId = "old", Stage = "Completed" };
             await repository.SaveConversionAsync(operation);
             var job = JobBuilder.Create<NoopJob>().WithIdentity(operation.Name, operation.Group).UsingJobData(RandomScheduleCoordinator.InstanceKey, "new").StoreDurably().Build();
-            await scheduler.AddJob(job, false);
+            await scheduler.AddJob(job, new AddJobOptions());
             await coordinator.RecoverConversionAsync(operation.OperationId, false);
             Assert.That((await scheduler.GetJobDetail(job.Key))!.JobDataMap.GetString(RandomScheduleCoordinator.InstanceKey), Is.EqualTo("new"));
         }
@@ -140,7 +139,7 @@ public sealed class RandomScheduleTests
 
     public sealed class NoopJob : IJob
     {
-        public Task Execute(IJobExecutionContext context) => Task.CompletedTask;
+        public ValueTask Execute(IJobExecutionContext context, CancellationToken cancellationToken) => ValueTask.CompletedTask;
     }
 
     [Test]

@@ -14,8 +14,7 @@ public static class ServiceCollectionExtensions
     {
         services.Configure<QuartzOptions>(options =>
         {
-            options.Scheduling.IgnoreDuplicates = true; // default: false
-            options.Scheduling.OverWriteExistingData = true; // default: true
+            options.Scheduling.OverwriteExistingData = true; // default: true
         });
 
         // 解析 SQLite 连接字符串（复用 DatabaseProvider 的逻辑）
@@ -27,12 +26,12 @@ public static class ServiceCollectionExtensions
         {
             q.UsePersistentStore(store =>
             {
-                store.UseProperties = true;
-                store.RetryInterval = TimeSpan.FromSeconds(15);
-                store.UseGenericDatabase("SQLite-Microsoft", db =>
+                store.ConfigureStore(s =>
                 {
-                    db.ConnectionString = connectionString;
+                    s.StoreJobDataAsStrings = true;
+                    s.DbRetryInterval = TimeSpan.FromSeconds(15);
                 });
+                store.UseSqlite(connectionString);
                 store.UseSystemTextJsonSerializer();
             });
         });
@@ -40,7 +39,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IScheduler>(sp =>
         {
             var factory = sp.GetRequiredService<ISchedulerFactory>();
-            return Task.Run(() => factory.GetScheduler()).GetAwaiter().GetResult();
+            return factory.GetScheduler().AsTask().GetAwaiter().GetResult();
         });
 
         // 注册多版本管理工具探测器策略集合

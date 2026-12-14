@@ -44,7 +44,7 @@ public sealed class RandomScheduleCoordinator(
         if (!data.ContainsKey(ControlVersionKey)) data[ControlVersionKey] = ControlVersionValue(1);
         if (scheduleId != null) data[ScheduleKey] = scheduleId;
         else if (request.TriggerType != TriggerType.Random) data.Remove(ScheduleKey);
-        return JobBuilder.Create(request.JobType).WithIdentity(request.Name, request.Group)
+        return JobBuilder.Create().OfType(request.JobType).WithIdentity(request.Name, request.Group)
             .WithDescription(request.Description).UsingJobData(data).StoreDurably().Build();
     }
 
@@ -112,7 +112,7 @@ public sealed class RandomScheduleCoordinator(
         if (job == null && state.Lifecycle == "Provisioning" && state.Bootstrap != null)
         {
             job = BuildJob(state.Bootstrap, state.TaskInstanceId, state.ScheduleId);
-            await scheduler.AddJob(job, false, ct).ConfigureAwait(false);
+            await scheduler.AddJob(job, new AddJobOptions(), ct).ConfigureAwait(false);
         }
         if (job == null || job.JobDataMap.GetOptionalString(InstanceKey) != state.TaskInstanceId ||
             job.JobDataMap.GetOptionalString(ScheduleKey) != state.ScheduleId || !IsRandom(job)) return;
@@ -156,13 +156,13 @@ public sealed class RandomScheduleCoordinator(
                 await scheduler.UnscheduleJob(trigger.Key, ct).ConfigureAwait(false);
         foreach (var (key, occurrence) in desired)
         {
-            if (await scheduler.CheckExists(key, ct).ConfigureAwait(false)) continue;
+            if (await scheduler.Exists(key, ct).ConfigureAwait(false)) continue;
             var trigger = TriggerBuilder.Create().WithIdentity(key).ForJob(jobKey)
                 .StartAt(occurrence.ScheduledUtc < now ? now : occurrence.ScheduledUtc)
-                .WithSimpleSchedule(s => s.WithRepeatCount(0).WithMisfireHandlingInstructionNextWithRemainingCount())
+                .WithSimpleSchedule(s => s.WithRepeatCount(0).WithMisfireInstruction(SimpleTriggerMisfireInstruction.NextWithRemainingCount))
                 .UsingJobData(SourceKey, "Random").UsingJobData(InstanceKey, state.TaskInstanceId)
                 .UsingJobData(ScheduleKey, state.ScheduleId).UsingJobData(OccurrenceKey, occurrence.OccurrenceId).Build();
-            await scheduler.ScheduleJob(trigger, ct).ConfigureAwait(false);
+            await scheduler.ScheduleJob(trigger, new ScheduleJobOptions(), ct).ConfigureAwait(false);
         }
     }
 
@@ -227,7 +227,7 @@ public sealed class RandomScheduleCoordinator(
         };
         // 在意图持久化前固定源身份，恢复时才能区分同名新任务。
         source.JobDataMap[InstanceKey] = operation.TaskInstanceId;
-        await scheduler.AddJob(source, true, ct).ConfigureAwait(false);
+        await scheduler.AddJob(source, AddJobOptions.Replacing, ct).ConfigureAwait(false);
         await repository.SaveConversionAsync(operation, ct).ConfigureAwait(false);
         await RecoverConversionLockedAsync(operation, false, ct).ConfigureAwait(false);
     }
@@ -256,7 +256,7 @@ public sealed class RandomScheduleCoordinator(
             {
                 var targetReady = operation.Target.TriggerType == TriggerType.Random
                     ? operation.TargetScheduleId != null && (await repository.GetByIdAsync(operation.TargetScheduleId, ct).ConfigureAwait(false))?.Lifecycle == "Ready"
-                    : operation.Target.TriggerType == TriggerType.OnStartup || await scheduler.CheckExists(new TriggerKey($"{operation.Name}_trigger", operation.Group), ct).ConfigureAwait(false);
+                    : operation.Target.TriggerType == TriggerType.OnStartup || await scheduler.Exists(new TriggerKey($"{operation.Name}_trigger", operation.Group), ct).ConfigureAwait(false);
                 if (targetReady)
                 {
                     operation.Stage = "TargetApplied";
@@ -297,7 +297,7 @@ public sealed class RandomScheduleCoordinator(
                     var disabled = BuildJob(sourceDefinition, operation.TaskInstanceId, operation.SourceScheduleId);
                     disabled.JobDataMap["IsPaused"] = "true";
                     disabled.JobDataMap["NeedsConfiguration"] = "true";
-                    await scheduler.AddJob(disabled, true, ct).ConfigureAwait(false);
+                    await scheduler.AddJob(disabled, AddJobOptions.Replacing, ct).ConfigureAwait(false);
                 }
                 operation.Stage = "Abandoned";
                 await repository.SaveConversionAsync(operation, ct).ConfigureAwait(false);
@@ -325,7 +325,7 @@ public sealed class RandomScheduleCoordinator(
                     if (state == null)
                     {
                         // 目标身份在意图中已固定，重复恢复不能分配新轮次。
-                        await scheduler.AddJob(BuildJob(target, operation.TaskInstanceId, operation.TargetScheduleId), true, ct).ConfigureAwait(false);
+                        await scheduler.AddJob(BuildJob(target, operation.TaskInstanceId, operation.TargetScheduleId), AddJobOptions.Replacing, ct).ConfigureAwait(false);
                         state = await CreateLockedAsync(target, operation.TaskInstanceId, operation.TargetScheduleId, ct).ConfigureAwait(false);
                     }
                     else await ReconcileLockedAsync(state, ct).ConfigureAwait(false);
@@ -349,7 +349,7 @@ public sealed class RandomScheduleCoordinator(
                     if (targetJob != null && operation.Target.TriggerType == TriggerType.OnStartup)
                     {
                         targetJob.JobDataMap["IsPaused"] = "true";
-                        await scheduler.AddJob(targetJob, true, ct).ConfigureAwait(false);
+                        await scheduler.AddJob(targetJob, AddJobOptions.Replacing, ct).ConfigureAwait(false);
                     }
                     await scheduler.PauseJob(key, ct).ConfigureAwait(false);
                 }
@@ -368,18 +368,18 @@ public sealed class RandomScheduleCoordinator(
     public async Task ApplyRegularLockedAsync(TaskCreateRequest request, string? instance, CancellationToken ct)
     {
         var job = BuildJob(request, instance);
-        await scheduler.AddJob(job, true, ct).ConfigureAwait(false);
+        await scheduler.AddJob(job, AddJobOptions.Replacing, ct).ConfigureAwait(false);
         var key = new TriggerKey($"{request.Name}_trigger", request.Group);
         await scheduler.UnscheduleJob(key, ct).ConfigureAwait(false);
         if (request.TriggerType == TriggerType.OnStartup) return;
         var builder = TriggerBuilder.Create().WithIdentity(key).ForJob(job.Key);
         var trigger = request.TriggerType switch
         {
-            TriggerType.Cron => builder.WithCronSchedule(TaskSchedulerService.NormalizeCronExpression(request.CronExpression), s => s.InTimeZone(TimeZoneInfo.Local).WithMisfireHandlingInstructionFireAndProceed()).Build(),
+            TriggerType.Cron => builder.WithCronSchedule(TaskSchedulerService.NormalizeCronExpression(request.CronExpression), s => s.InTimeZone(TimeZoneInfo.Local).WithMisfireInstruction(CronTriggerMisfireInstruction.FireAndProceed)).Build(),
             TriggerType.Simple => builder.StartAt(TaskSchedulerService.CalculateStartTime(request.UseBootTime, request.RepeatInterval))
-                .WithSimpleSchedule(s => s.WithInterval(request.RepeatInterval).WithRepeatCount(request.RepeatCount).WithMisfireHandlingInstructionNextWithRemainingCount()).Build(),
+                .WithSimpleSchedule(s => s.WithInterval(request.RepeatInterval).WithRepeatCount(request.RepeatCount).WithMisfireInstruction(SimpleTriggerMisfireInstruction.NextWithRemainingCount)).Build(),
             _ => throw new ArgumentException("未知的调度类型。")
         };
-        await scheduler.ScheduleJob(trigger, ct).ConfigureAwait(false);
+        await scheduler.ScheduleJob(trigger, new ScheduleJobOptions(), ct).ConfigureAwait(false);
     }
 }

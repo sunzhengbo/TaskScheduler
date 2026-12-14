@@ -24,7 +24,7 @@ public partial class TaskSchedulerService
         await using (var mutation = await mutationGate.EnterAsync(request.Name, request.Group, ct).ConfigureAwait(false))
         {
             await randomCoordinator.AssertNoConversionAsync(request.Name, request.Group, ct).ConfigureAwait(false);
-            if (await scheduler.CheckExists(new JobKey(request.Name, request.Group), ct).ConfigureAwait(false) ||
+            if (await scheduler.Exists(new JobKey(request.Name, request.Group), ct).ConfigureAwait(false) ||
                 await randomRepository.GetAsync(request.Name, request.Group, ct).ConfigureAwait(false) != null)
                 throw new ArgumentException("同名任务已存在或尚有未完成的创建/删除，请先恢复或删除。");
             if (request.TriggerType == TriggerType.Random)
@@ -47,7 +47,7 @@ public partial class TaskSchedulerService
             request.RandomSchedule = (request.RandomSchedule ?? throw new ArgumentException("缺少随机调度规则。")).Validate();
         if (request.TriggerType == TriggerType.Simple && (request.RepeatInterval <= TimeSpan.Zero || request.RepeatCount < -1))
             throw new ArgumentException("间隔必须为正数，重复次数必须大于等于 -1。");
-        if (request.TriggerType == TriggerType.Cron && !CronExpression.IsValidExpression(NormalizeCronExpression(request.CronExpression)))
+        if (request.TriggerType == TriggerType.Cron && !CronExpression.TryParse(NormalizeCronExpression(request.CronExpression), out _))
             throw new ArgumentException("Cron 表达式无效。");
     }
 
@@ -88,9 +88,9 @@ public partial class TaskSchedulerService
         var data = CopyJobData(current);
         data[RandomScheduleCoordinator.InstanceKey] = current.JobDataMap.GetOptionalString(RandomScheduleCoordinator.InstanceKey) ?? Guid.NewGuid().ToString("N");
         data[RandomScheduleCoordinator.ControlVersionKey] = RandomScheduleCoordinator.ControlVersionValue(Math.Max(1, ReadRegularControlVersion(current)));
-        var migrated = JobBuilder.Create(current.JobType).WithIdentity(current.Key).WithDescription(current.Description)
+        var migrated = JobBuilder.Create().OfType(current.JobType).WithIdentity(current.Key).WithDescription(current.Description)
             .UsingJobData(data).StoreDurably().Build();
-        await scheduler.AddJob(migrated, true, ct).ConfigureAwait(false);
+        await scheduler.AddJob(migrated, AddJobOptions.Replacing, ct).ConfigureAwait(false);
         await NotifyTasksChangedAsync(job.Key.Name, job.Key.Group, ct).ConfigureAwait(false);
         return migrated;
     }
@@ -103,9 +103,9 @@ public partial class TaskSchedulerService
         var data = CopyJobData(current);
         data[RandomScheduleCoordinator.InstanceKey] = current.JobDataMap.GetOptionalString(RandomScheduleCoordinator.InstanceKey) ?? Guid.NewGuid().ToString("N");
         data[RandomScheduleCoordinator.ControlVersionKey] = RandomScheduleCoordinator.ControlVersionValue(Math.Max(1, ReadRegularControlVersion(current)) + 1);
-        var updated = JobBuilder.Create(current.JobType).WithIdentity(current.Key).WithDescription(current.Description)
+        var updated = JobBuilder.Create().OfType(current.JobType).WithIdentity(current.Key).WithDescription(current.Description)
             .UsingJobData(data).StoreDurably().Build();
-        await scheduler.AddJob(updated, true, ct).ConfigureAwait(false);
+        await scheduler.AddJob(updated, AddJobOptions.Replacing, ct).ConfigureAwait(false);
     }
 
     private static JobDataMap CopyJobData(IJobDetail job)
@@ -181,7 +181,7 @@ public partial class TaskSchedulerService
         var job = await scheduler.GetJobDetail(new JobKey(name, group), ct).ConfigureAwait(false) ?? throw new ArgumentException("任务不存在。");
         definition.Name = name; definition.Group = group; definition.Description = job.Description;
         definition.JobData = job.JobDataMap.ToDictionary(k => k.Key, k => (object?)k.Value);
-        definition.JobType = job.JobType;
+        definition.JobType = job.JobType.Type ?? typeof(Jobs.CommandJob);
         var wasRandom = RandomScheduleCoordinator.IsRandom(job);
         var existingRandom = wasRandom ? await randomRepository.GetAsync(name, group, ct).ConfigureAwait(false) : null;
         if (wasRandom && definition.TriggerType == TriggerType.Random && existingRandom != null)
@@ -193,7 +193,7 @@ public partial class TaskSchedulerService
         else
         {
             await scheduler.AddJob(RandomScheduleCoordinator.BuildJob(definition,
-                job.JobDataMap.GetOptionalString(RandomScheduleCoordinator.InstanceKey), job.JobDataMap.GetOptionalString(RandomScheduleCoordinator.ScheduleKey)), true, ct).ConfigureAwait(false);
+                job.JobDataMap.GetOptionalString(RandomScheduleCoordinator.InstanceKey), job.JobDataMap.GetOptionalString(RandomScheduleCoordinator.ScheduleKey)), AddJobOptions.Replacing, ct).ConfigureAwait(false);
             var triggerName = $"{name}_trigger";
             if (definition.TriggerType == TriggerType.Cron) await UpdateCronTriggerCoreAsync(triggerName, group, definition.CronExpression, ct).ConfigureAwait(false);
             else if (definition.TriggerType == TriggerType.OnStartup) await UpdateOnStartupTriggerCoreAsync(triggerName, group, ct).ConfigureAwait(false);
