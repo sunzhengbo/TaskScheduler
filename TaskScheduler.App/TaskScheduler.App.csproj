@@ -66,7 +66,12 @@
 
     <ItemGroup>
       <ProjectReference Include="..\TaskScheduler.Core\TaskScheduler.Core.csproj" />
-      <ProjectReference Include="..\TaskScheduler.Cli\TaskScheduler.Cli.csproj" />
+      <!-- 仅保留构建顺序与还原依赖；不把 tscli 及其运行时配置打进 TaskScheduler.App（避免 PublishSingleFile 触发 NETSDK1236） -->
+      <ProjectReference Include="..\TaskScheduler.Cli\TaskScheduler.Cli.csproj">
+        <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
+        <Private>false</Private>
+        <ExcludeAssets>all</ExcludeAssets>
+      </ProjectReference>
     </ItemGroup>
 
     <!-- 编译和发布 TaskScheduler.App 时，自动将 tscli 可执行入口与运行时配置同步到同一目录，共享同一个 appsettings.json 与依赖库 -->
@@ -77,8 +82,13 @@
       </PropertyGroup>
       <ItemGroup>
         <_CliHostFiles Include="$(_CliOutDir)tscli.*" />
+        <_CliHostFiles Include="$(_CliOutDir)*.dll"
+                       Exclude="$(_CliOutDir)TaskScheduler.Core.dll;$(_CliOutDir)TaskScheduler.Infra.dll" />
+        <_CliSatelliteFiles Include="$(_CliOutDir)**/*.resources.dll"
+                            Exclude="$(_CliOutDir)runtimes/**" />
       </ItemGroup>
       <Copy SourceFiles="@(_CliHostFiles)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
+      <Copy SourceFiles="@(_CliSatelliteFiles)" DestinationFiles="@(_CliSatelliteFiles->'$(OutDir)%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
     </Target>
 
     <Target Name="PublishCliHost" AfterTargets="Publish">

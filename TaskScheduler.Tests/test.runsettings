@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<RunSettings>
+  <NUnit>
+    <!-- NUnit3TestAdapter 6.x 在非 Agent 终端默认将通过测试的 stdout/stderr 与适配器横幅直接刷到控制台；仅在失败时输出以保持测试日志整洁 -->
+    <ShowStdout>Failed</ShowStdout>
+    <ShowStderr>Failed</ShowStderr>
+    <Verbosity>-1</Verbosity>
+  </NUnit>
+</RunSettings>
